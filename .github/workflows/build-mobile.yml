@@ -7,6 +7,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
     name: Build Android (.apk)
@@ -19,7 +22,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Setup Java 21 (JDK)
         uses: actions/setup-java@v4
@@ -28,7 +30,12 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: Build web assets & PWA
         env:
@@ -42,33 +49,38 @@ jobs:
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Grant Gradle Wrapper execute permission
-        run: chmod +x android/gradlew
+      - name: Accept Android SDK licenses & grant Gradle permissions
+        run: |
+          chmod +x android/gradlew
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Build Android Debug APK
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Build Android Release APK
+      - name: Build Android Release APK (unsigned)
         working-directory: android
         run: ./gradlew assembleRelease
 
-      - name: Upload Android Debug APK
+      - name: Copy APKs with friendly filenames
+        run: |
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-assets/TradingHub-Android-debug.apk
+          if [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk release-assets/TradingHub-Android-release-unsigned.apk
+          fi
+
+      - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TradingHub-Android-Debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: TradingHub-Android-APK
+          path: release-assets/*.apk
           if-no-files-found: error
 
-      - name: Upload Android Release APK (unsigned)
-        uses: actions/upload-artifact@v4
-        with:
-          name: TradingHub-Android-Release-Unsigned-APK
-          path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
-
   build-apple-ios:
-    name: Build Apple iOS (.app / Xcode)
+    name: Build Apple iOS (.ipa / Xcode)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -78,10 +90,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: Build web assets & PWA
         env:
@@ -117,11 +133,43 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R App.app Payload/
-          zip -r TradingHub-iOS-Unsigned.ipa Payload
+          zip -r TradingHub-Apple-iOS-unsigned.ipa Payload
 
       - name: Upload Apple iOS Unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: TradingHub-Apple-iOS-Unsigned-IPA
-          path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-iOS-Unsigned.ipa
+          name: TradingHub-Apple-iOS-IPA
+          path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-Apple-iOS-unsigned.ipa
           if-no-files-found: error
+
+  publish-github-release:
+    name: Publish APK & IPA to GitHub Releases
+    needs: [build-android-apk, build-apple-ios]
+    if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.build-android-apk.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: TradingHub-Android-APK
+          path: release-files
+
+      - name: Download Apple iOS IPA
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: TradingHub-Apple-iOS-IPA
+          path: release-files
+
+      - name: Publish to GitHub Release (latest-mobile)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest-mobile --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload latest-mobile release-files/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create latest-mobile release-files/* \
+              --repo "${{ github.repository }}" \
+              --title "TradingHub Mobile (Android APK & Apple iOS)" \
+              --notes "Builds automatiques générés depuis ${{ github.sha }}."
+          fi

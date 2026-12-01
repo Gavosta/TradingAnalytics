@@ -19,16 +19,13 @@ git push -u origin main
 
 ---
 
-## 2. Générer le `.apk` Android et le build Apple iOS directement sur GitHub (Automatique)
+## 2. Télécharger le `.apk` Android et le build Apple iOS sur GitHub
 
-Dès que vous faites un `git push` sur `main` (ou cliquez sur **Run workflow** dans l'onglet **Actions** de GitHub) :
+Le fichier `.apk` n'apparaît pas directement dans la liste des fichiers du code source : il est compilé automatiquement par GitHub dès que vous envoyez le code sur `main` (ou lorsque vous cliquez sur **Run workflow** dans l'onglet **Actions**).
 
-1. Ouvrez votre dépôt sur GitHub → onglet **Actions**.
-2. Sélectionnez le workflow **Build Android APK & Apple iOS**.
-3. À la fin de l'exécution, téléchargez directement dans **Artifacts** :
-   - **`TradingHub-Android-Debug-APK`** → contient `app-debug.apk` (installable directement sur téléphone Android).
-   - **`TradingHub-Android-Release-Unsigned-APK`** → APK Release prêt à être signé pour le Play Store.
-   - **`TradingHub-Apple-iOS-Unsigned-IPA`** → contient `TradingHub-iOS-Unsigned.ipa` (compilé sur macOS Xcode, prêt pour signature / AltStore / Sideloadly ou distribution Apple Developer).
+Une fois la compilation terminée (environ 3 à 5 minutes), deux endroits permettent de le télécharger :
+1. **Sur la page principale du dépôt (à droite → section `Releases`)** : cliquez sur **TradingHub Mobile (Android APK & Apple iOS)** puis téléchargez `TradingHub-Android-debug.apk`.
+2. **Ou dans l'onglet `Actions`** → cliquez sur la dernière exécution verte → en bas de la page dans **Artifacts**, téléchargez **`TradingHub-Android-APK`** (et **`TradingHub-Apple-iOS-IPA`**).
 
 ### Optionnel : Relier l'application mobile à votre serveur API (`/api/*`)
 Dans GitHub → **Settings → Secrets and variables → Actions → Variables**, ajoutez :

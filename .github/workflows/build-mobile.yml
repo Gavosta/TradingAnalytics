@@ -1,0 +1,127 @@
+name: Build Android APK & Apple iOS
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21 (JDK)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets & PWA
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
+          VITE_FINNHUB_API_KEY: ${{ secrets.VITE_FINNHUB_API_KEY || '' }}
+          VITE_TWELVEDATA_API_KEY: ${{ secrets.VITE_TWELVEDATA_API_KEY || '' }}
+          VITE_POLYGON_API_KEY: ${{ secrets.VITE_POLYGON_API_KEY || '' }}
+          VITE_MARKETAUX_API_KEY: ${{ secrets.VITE_MARKETAUX_API_KEY || '' }}
+        run: npm run build:web
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Grant Gradle Wrapper execute permission
+        run: chmod +x android/gradlew
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Build Android Release APK
+        working-directory: android
+        run: ./gradlew assembleRelease
+
+      - name: Upload Android Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradingHub-Android-Debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Android Release APK (unsigned)
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradingHub-Android-Release-Unsigned-APK
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
+
+  build-apple-ios:
+    name: Build Apple iOS (.app / Xcode)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets & PWA
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
+          VITE_FINNHUB_API_KEY: ${{ secrets.VITE_FINNHUB_API_KEY || '' }}
+          VITE_TWELVEDATA_API_KEY: ${{ secrets.VITE_TWELVEDATA_API_KEY || '' }}
+          VITE_POLYGON_API_KEY: ${{ secrets.VITE_POLYGON_API_KEY || '' }}
+          VITE_MARKETAUX_API_KEY: ${{ secrets.VITE_MARKETAUX_API_KEY || '' }}
+        run: npm run build:web
+
+      - name: Sync Capacitor iOS
+        run: npx cap sync ios
+
+      - name: Build iOS App Archive (unsigned for CI verification / sideloading)
+        working-directory: ios/App
+        run: |
+          if [ -f "Podfile" ] && [ ! -d "Pods" ]; then
+            pod install --repo-update
+          fi
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package unsigned .ipa payload
+        working-directory: ios/App/build/Build/Products/Release-iphoneos
+        run: |
+          mkdir -p Payload
+          cp -R App.app Payload/
+          zip -r TradingHub-iOS-Unsigned.ipa Payload
+
+      - name: Upload Apple iOS Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradingHub-Apple-iOS-Unsigned-IPA
+          path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-iOS-Unsigned.ipa
+          if-no-files-found: error

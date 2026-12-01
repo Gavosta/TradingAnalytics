@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TradingHub</string>
+    <string name="title_activity_main">TradingHub</string>
+    <string name="package_name">com.tradinganalytics.wealthhub</string>
+    <string name="custom_url_scheme">com.tradinganalytics.wealthhub</string>
+</resources>

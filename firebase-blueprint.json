@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "UserSavedData": {
+      "title": "UserSavedData",
+      "description": "Primary document for user configuration, trading journal, stock portfolio, tombstones, and application state",
+      "type": "object",
+      "required": ["userId", "updatedAt"],
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID matching the document ID"
+        },
+        "shortcutSymbols": {
+          "type": "array",
+          "description": "List of pinned trading tickers (max 100)"
+        },
+        "customAssets": {
+          "type": "array",
+          "description": "Custom and watchlisted market assets (max 250)"
+        },
+        "activeTab": {
+          "type": "string",
+          "enum": ["chart", "news", "macro", "journal", "portfolio", "fiscal"],
+          "maxLength": 20,
+          "description": "Active UI tab view"
+        },
+        "utcOffsetHours": {
+          "type": "number",
+          "description": "User preferred timezone offset in hours (-14 to +14)"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["fr", "en"],
+          "maxLength": 5,
+          "description": "User preferred language"
+        },
+        "newsTickers": {
+          "type": "array",
+          "description": "Selected news tickers list (max 50)"
+        },
+        "newsSource": {
+          "type": "string",
+          "enum": ["forexfactory", "yahoo", "all"],
+          "maxLength": 24,
+          "description": "Active financial news source"
+        },
+        "journalEntries": {
+          "type": "array",
+          "description": "Trading journal entries list (max 1000)"
+        },
+        "deletedJournalIds": {
+          "type": "array",
+          "description": "Tombstone IDs of deleted trading journal entries for cross-device deletion sync (max 500)"
+        },
+        "portfolioStocks": {
+          "type": "array",
+          "description": "Stock portfolio holdings and dividend trackers (max 500)"
+        },
+        "deletedPortfolioIds": {
+          "type": "array",
+          "description": "Tombstone IDs of deleted portfolio positions for cross-device deletion sync (max 500)"
+        },
+        "activeAssetSymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Selected asset ticker in live chart and decision engine"
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["1m", "5m", "15m", "1h", "4h", "1D"],
+          "maxLength": 8,
+          "description": "Active timeframe on charts"
+        },
+        "feedSource": {
+          "type": "string",
+          "enum": ["tradingview", "binance", "multiexchange"],
+          "maxLength": 24,
+          "description": "Real-time market data feed source"
+        },
+        "indicators": {
+          "type": "object",
+          "description": "Technical indicators configuration map"
+        },
+        "macroViewMode": {
+          "type": "string",
+          "enum": ["grid", "list", "today"],
+          "maxLength": 16,
+          "description": "Macroeconomic calendar view mode"
+        },
+        "macroImpacts": {
+          "type": "array",
+          "description": "Selected macro calendar impact levels (max 10)"
+        },
+        "macroCurrencies": {
+          "type": "array",
+          "description": "Selected macro calendar currencies (max 30)"
+        },
+        "macroSelectedMonth": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Selected month on macroeconomic calendar"
+        },
+        "journalViewMode": {
+          "type": "string",
+          "enum": ["LIST", "CALENDAR", "STATS"],
+          "maxLength": 16,
+          "description": "Journal view mode"
+        },
+        "journalPeriodFilter": {
+          "type": "string",
+          "enum": ["ALL", "TODAY", "THIS_WEEK", "THIS_MONTH", "SPECIFIC_MONTH"],
+          "maxLength": 24,
+          "description": "Journal period filter"
+        },
+        "journalFilterStatus": {
+          "type": "string",
+          "enum": ["ALL", "WIN", "LOSS", "OPEN"],
+          "maxLength": 16,
+          "description": "Journal win/loss/open filter"
+        },
+        "journalSelectedMonth": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Selected month in trading journal"
+        },
+        "portfolioDisplayCurrency": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Selected portfolio display currency"
+        },
+        "portfolioTypeFilter": {
+          "type": "string",
+          "enum": ["ALL", "ACTION", "CRYPTO", "INDICE", "ETF", "FOREX"],
+          "maxLength": 16,
+          "description": "Selected portfolio asset category filter"
+        },
+        "portfolioViewMode": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Selected portfolio view mode"
+        },
+        "taxActiveSubTab": {
+          "type": "string",
+          "enum": ["strategies", "simulators", "profiles", "succession", "checklist"],
+          "maxLength": 24,
+          "description": "Selected subtab in tax optimization"
+        },
+        "taxChecklist": {
+          "type": "object",
+          "description": "Checked items in wealth/tax checklist"
+        },
+        "taxAssetValue": {
+          "type": "number",
+          "description": "Asset value in wealth simulator"
+        },
+        "taxCashNeeded": {
+          "type": "number",
+          "description": "Cash needed in wealth simulator"
+        },
+        "taxHoldInitialCapital": {
+          "type": "number",
+          "description": "Holding capital in tax simulator"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile document was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification"
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserSavedData",
+      "description": "Private user state, trading journal, portfolio holdings, deletion tombstones, and preferences"
+    }
+  }
+}

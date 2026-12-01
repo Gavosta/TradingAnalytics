@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNumeric(val) {
+      return val is int || val is float;
+    }
+
+    function isValidStringList(val, maxItems, maxItemLen) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || (val[0] is string && val[0].size() <= maxItemLen));
+    }
+
+    function isValidMapList(val, maxItems) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || val[0] is map);
+    }
+
+    function isValidUserSavedData(data, userId) {
+      return data.keys().hasAll(['userId', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'userId',
+          'shortcutSymbols',
+          'customAssets',
+          'activeTab',
+          'utcOffsetHours',
+          'language',
+          'newsTickers',
+          'newsSource',
+          'journalEntries',
+          'deletedJournalIds',
+          'portfolioStocks',
+          'deletedPortfolioIds',
+          'activeAssetSymbol',
+          'timeframe',
+          'feedSource',
+          'indicators',
+          'macroViewMode',
+          'macroImpacts',
+          'macroCurrencies',
+          'macroSelectedMonth',
+          'journalViewMode',
+          'journalPeriodFilter',
+          'journalFilterStatus',
+          'journalSelectedMonth',
+          'portfolioDisplayCurrency',
+          'portfolioTypeFilter',
+          'portfolioViewMode',
+          'taxActiveSubTab',
+          'taxChecklist',
+          'taxAssetValue',
+          'taxCashNeeded',
+          'taxHoldInitialCapital',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.userId is string &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.updatedAt == request.time &&
+        (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
+        (!data.keys().hasAny(['shortcutSymbols']) || isValidStringList(data.shortcutSymbols, 100, 32)) &&
+        (!data.keys().hasAny(['customAssets']) || isValidMapList(data.customAssets, 250)) &&
+        (!data.keys().hasAny(['activeTab']) || (data.activeTab is string && data.activeTab.size() <= 20 && data.activeTab in ['chart', 'news', 'macro', 'journal', 'portfolio', 'fiscal'])) &&
+        (!data.keys().hasAny(['utcOffsetHours']) || (isNumeric(data.utcOffsetHours) && data.utcOffsetHours >= -14 && data.utcOffsetHours <= 14)) &&
+        (!data.keys().hasAny(['language']) || (data.language is string && data.language.size() <= 5 && data.language in ['fr', 'en'])) &&
+        (!data.keys().hasAny(['newsTickers']) || isValidStringList(data.newsTickers, 50, 32)) &&
+        (!data.keys().hasAny(['newsSource']) || (data.newsSource is string && data.newsSource.size() <= 24 && data.newsSource in ['forexfactory', 'yahoo', 'all'])) &&
+        (!data.keys().hasAny(['journalEntries']) || isValidMapList(data.journalEntries, 1000)) &&
+        (!data.keys().hasAny(['deletedJournalIds']) || isValidStringList(data.deletedJournalIds, 500, 128)) &&
+        (!data.keys().hasAny(['portfolioStocks']) || isValidMapList(data.portfolioStocks, 500)) &&
+        (!data.keys().hasAny(['deletedPortfolioIds']) || isValidStringList(data.deletedPortfolioIds, 500, 128)) &&
+        (!data.keys().hasAny(['activeAssetSymbol']) || (data.activeAssetSymbol is string && data.activeAssetSymbol.size() >= 1 && data.activeAssetSymbol.size() <= 32)) &&
+        (!data.keys().hasAny(['timeframe']) || (data.timeframe is string && data.timeframe.size() <= 8 && data.timeframe in ['1m', '5m', '15m', '1h', '4h', '1D'])) &&
+        (!data.keys().hasAny(['feedSource']) || (data.feedSource is string && data.feedSource.size() <= 24 && data.feedSource in ['tradingview', 'binance', 'multiexchange'])) &&
+        (!data.keys().hasAny(['indicators']) || (data.indicators is map && data.indicators.keys().size() <= 20)) &&
+        (!data.keys().hasAny(['macroViewMode']) || (data.macroViewMode is string && data.macroViewMode.size() <= 16 && data.macroViewMode in ['grid', 'list', 'today'])) &&
+        (!data.keys().hasAny(['macroImpacts']) || isValidStringList(data.macroImpacts, 10, 16)) &&
+        (!data.keys().hasAny(['macroCurrencies']) || isValidStringList(data.macroCurrencies, 30, 16)) &&
+        (!data.keys().hasAny(['macroSelectedMonth']) || (data.macroSelectedMonth is string && data.macroSelectedMonth.size() <= 16 && data.macroSelectedMonth.matches('^[0-9]{4}-[0-9]{2}$'))) &&
+        (!data.keys().hasAny(['journalViewMode']) || (data.journalViewMode is string && data.journalViewMode.size() <= 16 && data.journalViewMode in ['LIST', 'CALENDAR', 'STATS'])) &&
+        (!data.keys().hasAny(['journalPeriodFilter']) || (data.journalPeriodFilter is string && data.journalPeriodFilter.size() <= 24 && data.journalPeriodFilter in ['ALL', 'TODAY', 'THIS_WEEK', 'THIS_MONTH', 'SPECIFIC_MONTH'])) &&
+        (!data.keys().hasAny(['journalFilterStatus']) || (data.journalFilterStatus is string && data.journalFilterStatus.size() <= 16 && data.journalFilterStatus in ['ALL', 'WIN', 'LOSS', 'OPEN'])) &&
+        (!data.keys().hasAny(['journalSelectedMonth']) || (data.journalSelectedMonth is string && data.journalSelectedMonth.size() <= 16 && data.journalSelectedMonth.matches('^[0-9]{4}-[0-9]{2}$'))) &&
+        (!data.keys().hasAny(['portfolioDisplayCurrency']) || (data.portfolioDisplayCurrency is string && data.portfolioDisplayCurrency.size() <= 16)) &&
+        (!data.keys().hasAny(['portfolioTypeFilter']) || (data.portfolioTypeFilter is string && data.portfolioTypeFilter.size() <= 16 && data.portfolioTypeFilter in ['ALL', 'ACTION', 'CRYPTO', 'INDICE', 'ETF', 'FOREX'])) &&
+        (!data.keys().hasAny(['portfolioViewMode']) || (data.portfolioViewMode is string && data.portfolioViewMode.size() <= 24)) &&
+        (!data.keys().hasAny(['taxActiveSubTab']) || (data.taxActiveSubTab is string && data.taxActiveSubTab.size() <= 24 && data.taxActiveSubTab in ['strategies', 'simulators', 'profiles', 'succession', 'checklist'])) &&
+        (!data.keys().hasAny(['taxChecklist']) || (data.taxChecklist is map && data.taxChecklist.keys().size() <= 200)) &&
+        (!data.keys().hasAny(['taxAssetValue']) || (isNumeric(data.taxAssetValue) && data.taxAssetValue >= 0 && data.taxAssetValue <= 1000000000000)) &&
+        (!data.keys().hasAny(['taxCashNeeded']) || (isNumeric(data.taxCashNeeded) && data.taxCashNeeded >= 0 && data.taxCashNeeded <= 1000000000000)) &&
+        (!data.keys().hasAny(['taxHoldInitialCapital']) || (isNumeric(data.taxHoldInitialCapital) && data.taxHoldInitialCapital >= 0 && data.taxHoldInitialCapital <= 1000000000000));
+    }
+
+    // Connection check document (single-doc get only, never list)
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // User profile and persisted trading workspace state
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserSavedData(incoming(), userId) &&
+        incoming().keys().hasAll(['userId', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserSavedData(incoming(), userId) &&
+        (!existing().keys().hasAny(['userId']) || incoming().userId == existing().userId) &&
+        (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userId',
+          'shortcutSymbols',
+          'customAssets',
+          'activeTab',
+          'utcOffsetHours',
+          'language',
+          'newsTickers',
+          'newsSource',
+          'journalEntries',
+          'deletedJournalIds',
+          'portfolioStocks',
+          'deletedPortfolioIds',
+          'activeAssetSymbol',
+          'timeframe',
+          'feedSource',
+          'indicators',
+          'macroViewMode',
+          'macroImpacts',
+          'macroCurrencies',
+          'macroSelectedMonth',
+          'journalViewMode',
+          'journalPeriodFilter',
+          'journalFilterStatus',
+          'journalSelectedMonth',
+          'portfolioDisplayCurrency',
+          'portfolioTypeFilter',
+          'portfolioViewMode',
+          'taxActiveSubTab',
+          'taxChecklist',
+          'taxAssetValue',
+          'taxCashNeeded',
+          'taxHoldInitialCapital',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+  }
+}

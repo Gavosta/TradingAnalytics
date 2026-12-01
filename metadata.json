@@ -1,0 +1,6 @@
+{
+  "name": "Trading Analytics & Wealth Hub",
+  "description": "Plateforme d'analyse boursière, macroéconomie et ingénierie patrimoniale avec flux de cotations en temps réel, calendrier économique, journal de trading, portefeuille d'actions et optimisation fiscale.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

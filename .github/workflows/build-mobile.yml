@@ -11,8 +11,44 @@ permissions:
   contents: write
 
 jobs:
+  compute-version:
+    name: Compute Next Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version_tag: ${{ steps.version.outputs.version_tag }}
+      version_name: ${{ steps.version.outputs.version_name }}
+      version_code: ${{ steps.version.outputs.version_code }}
+    steps:
+      - name: Determine next sequential version from previous GitHub Releases
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAGS=$(gh release list --repo "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true)
+          LAST_NUM=0
+          for tag in $TAGS; do
+            if [[ "$tag" =~ ^v1\.0\.([0-9]+)$ ]]; then
+              NUM="${BASH_REMATCH[1]}"
+              if (( NUM > LAST_NUM )); then
+                LAST_NUM=$NUM
+              fi
+            fi
+          done
+          if (( LAST_NUM == 0 )) && echo "$TAGS" | grep -qx "latest-mobile"; then
+            LAST_NUM=1
+          fi
+          NEXT_NUM=$((LAST_NUM + 1))
+          VERSION_NAME="1.0.${NEXT_NUM}"
+          VERSION_TAG="v${VERSION_NAME}"
+          VERSION_CODE="${{ github.run_number }}"
+          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Next Release Version: ${VERSION_TAG} (Build #${VERSION_CODE})"
+
   build-android-apk:
     name: Build Android (.apk)
+    needs: compute-version
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,6 +64,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Apply version ${{ needs.compute-version.outputs.version_tag }} to Android
+        run: |
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ needs.compute-version.outputs.version_code }}/" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]*\"/versionName \"${{ needs.compute-version.outputs.version_name }}\"/" android/app/build.gradle
 
       - name: Install dependencies
         run: |
@@ -64,12 +105,12 @@ jobs:
         working-directory: android
         run: ./gradlew assembleRelease
 
-      - name: Copy APKs with friendly filenames
+      - name: Copy APKs with versioned filenames
         run: |
           mkdir -p release-assets
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-assets/TradingHub-Android-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-assets/TradingHub-Android-${{ needs.compute-version.outputs.version_tag }}-debug.apk"
           if [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release-unsigned.apk release-assets/TradingHub-Android-release-unsigned.apk
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "release-assets/TradingHub-Android-${{ needs.compute-version.outputs.version_tag }}-release-unsigned.apk"
           fi
 
       - name: Upload Android APK Artifacts
@@ -81,7 +122,8 @@ jobs:
 
   build-apple-ios:
     name: Build Apple iOS (.ipa / Xcode)
-    runs-on: macos-latest
+    needs: compute-version
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -90,6 +132,13 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: '22'
+
+      - name: Ensure CocoaPods is installed
+        run: |
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
 
       - name: Install dependencies
         run: |
@@ -113,14 +162,20 @@ jobs:
           LANG: en_US.UTF-8
         run: npx cap sync ios
 
-      - name: Ensure CocoaPods & Build iOS App (unsigned for CI / sideloading)
+      - name: Ensure CocoaPods workspace is up to date
         working-directory: ios/App
         env:
           LANG: en_US.UTF-8
         run: |
           if [ -f "Podfile" ] && [ ! -d "Pods" ]; then
+            pod install --repo-update
+          elif [ -f "Podfile" ]; then
             pod install
           fi
+
+      - name: Build iOS App (unsigned for CI / sideloading)
+        working-directory: ios/App
+        run: |
           xcodebuild \
             -workspace App.xcworkspace \
             -scheme App \
@@ -128,6 +183,8 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            MARKETING_VERSION="${{ needs.compute-version.outputs.version_name }}" \
+            CURRENT_PROJECT_VERSION="${{ needs.compute-version.outputs.version_code }}" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -135,7 +192,7 @@ jobs:
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             ENABLE_USER_SCRIPT_SANDBOXING=NO \
-            clean build
+            build
 
       - name: Package unsigned .ipa payload
         working-directory: ios/App/build/Build/Products/Release-iphoneos
@@ -147,19 +204,19 @@ jobs:
           mkdir -p Payload
           rm -rf Payload/App.app
           cp -R App.app Payload/
-          zip -qr TradingHub-Apple-iOS-unsigned.ipa Payload
+          zip -qr "TradingHub-Apple-iOS-${{ needs.compute-version.outputs.version_tag }}-unsigned.ipa" Payload
 
       - name: Upload Apple iOS Unsigned IPA
         uses: actions/upload-artifact@v6
         with:
           name: TradingHub-Apple-iOS-IPA
-          path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-Apple-iOS-unsigned.ipa
+          path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-Apple-iOS-*.ipa
           if-no-files-found: error
 
   publish-github-release:
-    name: Publish APK & IPA to GitHub Releases
-    needs: [build-android-apk, build-apple-ios]
-    if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.build-android-apk.result == 'success'
+    name: Publish Versioned Release (APK & IPA)
+    needs: [compute-version, build-android-apk, build-apple-ios]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.build-android-apk.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
@@ -175,15 +232,15 @@ jobs:
           name: TradingHub-Apple-iOS-IPA
           path: release-files
 
-      - name: Publish to GitHub Release (latest-mobile)
+      - name: Create Versioned GitHub Release (${{ needs.compute-version.outputs.version_tag }})
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view latest-mobile --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload latest-mobile release-files/* --clobber --repo "${{ github.repository }}"
-          else
-            gh release create latest-mobile release-files/* \
-              --repo "${{ github.repository }}" \
-              --title "TradingHub Mobile (Android APK & Apple iOS)" \
-              --notes "Builds automatiques générés depuis ${{ github.sha }}."
-          fi
+          TAG="${{ needs.compute-version.outputs.version_tag }}"
+          BUILD_NUM="${{ needs.compute-version.outputs.version_code }}"
+          gh release create "$TAG" release-files/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --latest \
+            --title "TradingHub ${TAG} (Build #${BUILD_NUM})" \
+            --notes "Mise à jour automatique **${TAG}** (Build #${BUILD_NUM}) depuis le commit \`${{ github.sha }}\`."

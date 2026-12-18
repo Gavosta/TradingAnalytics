@@ -140,13 +140,10 @@ jobs:
           fi
           pod --version
 
-      - name: Install dependencies
+      - name: Install dependencies (macOS ARM64 clean install)
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+          rm -rf node_modules package-lock.json
+          npm install
 
       - name: Build web assets & PWA
         env:

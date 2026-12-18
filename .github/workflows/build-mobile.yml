@@ -16,15 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
       - name: Setup Java 21 (JDK)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -73,7 +73,7 @@ jobs:
           fi
 
       - name: Upload Android APK Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: TradingHub-Android-APK
           path: release-assets/*.apk
@@ -84,10 +84,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
@@ -109,34 +109,48 @@ jobs:
         run: npm run build:web
 
       - name: Sync Capacitor iOS
+        env:
+          LANG: en_US.UTF-8
         run: npx cap sync ios
 
-      - name: Build iOS App Archive (unsigned for CI verification / sideloading)
+      - name: Ensure CocoaPods & Build iOS App (unsigned for CI / sideloading)
         working-directory: ios/App
+        env:
+          LANG: en_US.UTF-8
         run: |
           if [ -f "Podfile" ] && [ ! -d "Pods" ]; then
-            pod install --repo-update
+            pod install
           fi
           xcodebuild \
             -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO \
             clean build
 
       - name: Package unsigned .ipa payload
         working-directory: ios/App/build/Build/Products/Release-iphoneos
         run: |
+          if [ ! -d "App.app" ]; then
+            echo "App.app not found in Release-iphoneos"
+            exit 1
+          fi
           mkdir -p Payload
+          rm -rf Payload/App.app
           cp -R App.app Payload/
-          zip -r TradingHub-Apple-iOS-unsigned.ipa Payload
+          zip -qr TradingHub-Apple-iOS-unsigned.ipa Payload
 
       - name: Upload Apple iOS Unsigned IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: TradingHub-Apple-iOS-IPA
           path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-Apple-iOS-unsigned.ipa
@@ -149,14 +163,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: TradingHub-Android-APK
           path: release-files
 
       - name: Download Apple iOS IPA
-        uses: actions/download-artifact@v4
-        continue-on-error: true
+        if: needs.build-apple-ios.result == 'success'
+        uses: actions/download-artifact@v7
         with:
           name: TradingHub-Apple-iOS-IPA
           path: release-files

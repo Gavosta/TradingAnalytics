@@ -1,4 +1,4 @@
-import { Asset, Candle, Timeframe } from '../types';
+import { Candle, Timeframe } from '../types';
 
 /**
  * Symbol mapping to Binance USDT pairs for Crypto and Commodities
@@ -13,6 +13,21 @@ const BINANCE_PAIR_MAP: Record<string, string> = {
   'ADA/USD': 'ADAUSDT',
   'AVAX/USD': 'AVAXUSDT',
   'LINK/USD': 'LINKUSDT',
+  'DOT/USD': 'DOTUSDT',
+  'SUI/USD': 'SUIUSDT',
+  'PEPE/USD': 'PEPEUSDT',
+  'SHIB/USD': 'SHIBUSDT',
+  'NEAR/USD': 'NEARUSDT',
+  'INJ/USD': 'INJUSDT',
+  'RENDER/USD': 'RENDERUSDT',
+  'TAO/USD': 'TAOUSDT',
+  'APT/USD': 'APTUSDT',
+  'ARB/USD': 'ARBUSDT',
+  'OP/USD': 'OPUSDT',
+  'AAVE/USD': 'AAVEUSDT',
+  'FET/USD': 'FETUSDT',
+  'XLM/USD': 'XLMUSDT',
+  'HBAR/USD': 'HBARUSDT',
   'XAU/USD': 'PAXGUSDT', // PAX Gold tracks Gold spot price
   'BTC': 'BTCUSDT',
   'ETH': 'ETHUSDT',
@@ -25,20 +40,29 @@ const BINANCE_PAIR_MAP: Record<string, string> = {
   'LINK': 'LINKUSDT',
   'XAU': 'PAXGUSDT',
   'PAXG': 'PAXGUSDT',
-  'BTCUSDT': 'BTCUSDT',
-  'ETHUSDT': 'ETHUSDT',
-  'SOLUSDT': 'SOLUSDT',
-  'XRPUSDT': 'XRPUSDT',
-  'DOGEUSDT': 'DOGEUSDT',
-  'BNBUSDT': 'BNBUSDT',
-  'ADAUSDT': 'ADAUSDT',
-  'AVAXUSDT': 'AVAXUSDT',
-  'LINKUSDT': 'LINKUSDT',
 };
 
-/**
- * Map application timeframes to Binance kline intervals
- */
+const KNOWN_BINANCE_FIAT_PREFIXES = new Set([
+  'EUR', 'GBP', 'AUD', 'NZD', 'USD', 'CAD', 'CHF', 'JPY',
+]);
+
+export function toBinancePair(symbol: string, category?: string): string | null {
+  const upper = symbol.trim().toUpperCase();
+  if (BINANCE_PAIR_MAP[upper]) return BINANCE_PAIR_MAP[upper];
+  if (upper.endsWith('USDT')) return upper;
+
+  if (upper.includes('/USD')) {
+    const base = upper.split('/')[0];
+    if (!KNOWN_BINANCE_FIAT_PREFIXES.has(base) && base !== 'XAG' && base !== 'WTI' && base !== 'BRENT') {
+      return `${base}USDT`;
+    }
+  }
+  if (category === 'crypto' && !upper.includes('/')) {
+    return `${upper}USDT`;
+  }
+  return null;
+}
+
 const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
   '1m': '1m',
   '5m': '5m',
@@ -49,14 +73,16 @@ const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
 };
 
 /**
- * Fetch real historical candles from Binance REST API (Free, CORS-friendly, No Key required)
+ * Fetch real historical candles from Binance REST API (100% Free, Open, Keyless)
+ * Supports pagination via endTimeSec (exclusive upper timestamp in Unix seconds)
  */
 export async function fetchBinanceCandles(
   symbol: string,
   timeframe: Timeframe,
-  limit = 500
+  limit = 500,
+  endTimeSec?: number
 ): Promise<Candle[] | null> {
-  const binanceSymbol = BINANCE_PAIR_MAP[symbol] || (symbol.endsWith('USDT') ? symbol : null);
+  const binanceSymbol = toBinancePair(symbol);
   if (!binanceSymbol) {
     return null;
   }
@@ -64,7 +90,11 @@ export async function fetchBinanceCandles(
   const interval = BINANCE_INTERVAL_MAP[timeframe] || '15m';
 
   try {
-    const url = `https://api.binance.com/api/v3/klines?symbol=${binanceSymbol}&interval=${interval}&limit=${limit}`;
+    let url = `https://api.binance.com/api/v3/klines?symbol=${binanceSymbol}&interval=${interval}&limit=${limit}`;
+    if (endTimeSec && Number.isFinite(endTimeSec)) {
+      url += `&endTime=${Math.floor(endTimeSec) * 1000 - 1}`;
+    }
+
     const res = await fetch(url);
     if (!res.ok) return null;
 
@@ -109,6 +139,7 @@ export async function fetchBinanceCandles(
 export async function fetchBinance24hTickers(): Promise<Record<string, {
   price: number;
   change24h: number;
+  change24hAmount: number;
   high24h: number;
   low24h: number;
   volume24h: string;
@@ -122,6 +153,7 @@ export async function fetchBinance24hTickers(): Promise<Record<string, {
     const resultMap: Record<string, {
       price: number;
       change24h: number;
+      change24hAmount: number;
       high24h: number;
       low24h: number;
       volume24h: string;
@@ -130,6 +162,7 @@ export async function fetchBinance24hTickers(): Promise<Record<string, {
     data.forEach((item: any) => {
       const price = parseFloat(item.lastPrice);
       const change24h = parseFloat(item.priceChangePercent);
+      const change24hAmount = parseFloat(item.priceChange || '0');
       const high24h = parseFloat(item.highPrice);
       const low24h = parseFloat(item.lowPrice);
       const quoteVol = parseFloat(item.quoteVolume);
@@ -142,6 +175,7 @@ export async function fetchBinance24hTickers(): Promise<Record<string, {
       resultMap[item.symbol] = {
         price,
         change24h,
+        change24hAmount,
         high24h,
         low24h,
         volume24h: volFormatted,
@@ -163,7 +197,7 @@ export function connectBinanceStream(
   timeframe: Timeframe,
   onTick: (candle: Candle, livePrice: number) => void
 ): () => void {
-  const rawSymbol = BINANCE_PAIR_MAP[symbol] || (symbol.endsWith('USDT') ? symbol : null);
+  const rawSymbol = toBinancePair(symbol);
   if (!rawSymbol) {
     return () => {};
   }
@@ -224,13 +258,12 @@ export function connectBinanceStream(
     };
 
     ws.onerror = () => {
-      // Silently handle connection drops; real-time fallback polling takes over
+      // Silently handle connection drops; real-time polling takes over
     };
-  } catch (e) {
-    // Graceful fallback
+  } catch {
+    // WebSocket blocked or offline
   }
 
-  // Return unsubscribe cleanup function
   return () => {
     isClosed = true;
     if (ws) {
@@ -245,7 +278,6 @@ export function connectBinanceStream(
           socket.onclose = null;
           socket.close(1000, 'Unsubscribe');
         } else if (socket.readyState === WebSocket.CONNECTING) {
-          // If still connecting, wait for open before closing to prevent "WebSocket closed without opened"
           socket.onopen = () => {
             try {
               socket.close(1000, 'Unsubscribe');

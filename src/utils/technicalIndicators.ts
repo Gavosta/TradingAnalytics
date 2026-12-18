@@ -243,8 +243,24 @@ export function detectSupportResistance(candles: Candle[]) {
  */
 export function evaluateMarketDecision(
   candles: Candle[],
-  asset?: Asset
+  asset?: Asset,
+  allAssets: Asset[] = [],
+  liveMacroEvents: EconomicCalendarEvent[] = []
 ): MarketDecisionScore {
+  const findLiveAsset = (candidates: string[]) =>
+    allAssets.find((a) => candidates.includes(a.symbol.toUpperCase()));
+
+  const liveDxy = findLiveAsset(['DXY', 'USDX']);
+  const liveSilver = findLiveAsset(['XAG/USD']);
+  const liveOil = findLiveAsset(['WTI/USD', 'USOIL', 'BRENT/USD']);
+
+  const dxyPrice = liveDxy?.price ? Number(liveDxy.price.toFixed(2)) : 0;
+  const dxyChange = liveDxy?.change24h ? Number(liveDxy.change24h.toFixed(2)) : 0;
+  const silverPrice = liveSilver?.price ? Number(liveSilver.price.toFixed(2)) : 0;
+  const silverChange = liveSilver?.change24h ? Number(liveSilver.change24h.toFixed(2)) : 0;
+  const oilPrice = liveOil?.price ? Number(liveOil.price.toFixed(2)) : 0;
+  const oilChange = liveOil?.change24h ? Number(liveOil.change24h.toFixed(2)) : 0;
+
   if (candles.length < 20) {
     return {
       totalScore: 50,
@@ -253,9 +269,9 @@ export function evaluateMarketDecision(
       sentimentScore: 50,
       macroCalendarScore: 50,
       signal: 'NEUTRAL',
-      signalLabel: 'NEUTRE / ATTENTE',
+      signalLabel: 'CHARGEMENT / ATTENTE',
       confidence: 50,
-      summaryText: 'Données insuffisantes pour établir un score de conviction.',
+      summaryText: 'Chargement des chandelles temps réel en cours pour établir la confluence.',
       checklist: [],
       geopoliticalFactors: [],
       marketSentiment: {
@@ -265,43 +281,43 @@ export function evaluateMarketDecision(
         retailBias: 'NEUTRAL',
         institutionalBias: 'NEUTRAL',
       },
-      economicEvents: [],
+      economicEvents: liveMacroEvents.slice(0, 6),
       macroCorrelations: {
-        dxyPrice: 104.2,
-        dxyChange: -0.12,
-        dxyCorrelationLabel: 'Corrélation inverse modérée (-0.68)',
-        silverPrice: 28.5,
-        silverChange: 0.85,
-        silverCorrelationLabel: 'Corrélation positive directe (+0.82)',
-        oilPrice: 78.4,
-        oilChange: 1.25,
-        riskPremiumScore: 84,
-        riskPremiumLabel: 'Prime de Risque Géopolitique Élevée',
-        centralBankGoldPurchasesTons: 1037,
-        centralBankLabel: 'Achats Massifs Banques Centrales',
+        dxyPrice,
+        dxyChange,
+        dxyCorrelationLabel: dxyPrice > 0 ? `Indice Dollar DXY en direct : $${dxyPrice} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)` : 'Flux DXY en cours de synchronisation',
+        silverPrice,
+        silverChange,
+        silverCorrelationLabel: silverPrice > 0 ? `Argent XAG/USD en direct : $${silverPrice} (${silverChange >= 0 ? '+' : ''}${silverChange}%)` : 'Flux XAG/USD en cours de synchronisation',
+        oilPrice,
+        oilChange,
+        riskPremiumScore: 60,
+        riskPremiumLabel: oilPrice > 0 ? `WTI Live : $${oilPrice} (${oilChange >= 0 ? '+' : ''}${oilChange}%)` : 'Flux WTI en attente',
+        centralBankGoldPurchasesTons: 0,
+        centralBankLabel: 'Suivi flux banques centrales & taux en direct',
         counterIntuitiveReactions: [],
-        oilCorrelationLabel: 'Impact Direct Pétrole sur l’Inflation',
+        oilCorrelationLabel: oilPrice > 0 ? `Pétrole WTI en direct : $${oilPrice}/bbl` : 'Flux WTI en cours de synchronisation',
       },
       movingAverages200H: {
         ema200: 0,
         sma200: 0,
         currentVsEmaPercent: 0,
-        trendStatus: 'Neutre',
+        trendStatus: 'En attente des données live',
       },
       momentum1h: {
         rocPercent: 0,
         rsi14: 50,
         score: 50,
-        momentumLabel: 'Neutre',
+        momentumLabel: 'En attente',
       },
       algorithmicRecommendation: {
         action: 'NEUTRE / PATIENTER',
         confluenceScore: 50,
         convictionLevel: 'FAIBLE',
-        targetEntry: 0,
+        targetEntry: asset?.price || 0,
         stopLossSuggest: 0,
         takeProfitSuggest: 0,
-        keyDrivers: ['Données insuffisantes'],
+        keyDrivers: ['Synchronisation du flux temps réel en cours'],
       },
     };
   }
@@ -583,72 +599,29 @@ export function evaluateMarketDecision(
   // ==========================================
   // PILLAR 4: ECONOMIC CALENDAR & MACRO (20%)
   // ==========================================
-  const economicEvents: EconomicCalendarEvent[] = [
-    {
-      id: 'cal_cpi',
-      date: 'Mer. 12 Août 2026',
-      rawDate: '2026-08-12',
-      time: '12:30 UTC',
-      rawTimeUtc: '12:30',
-      country: '🇺🇸 US',
-      event: 'Inflation IPC US (CPI MoM / YoY)',
-      impact: 'FORT' as const,
-      forecast: '2.5%',
-      actual: '2.4%',
-      previous: '2.6%',
-      bias: 'HAUSSIER' as const,
-    },
-    {
-      id: 'cal_nfp',
-      date: 'Ven. 14 Août 2026',
-      rawDate: '2026-08-14',
-      time: '12:30 UTC',
-      rawTimeUtc: '12:30',
-      country: '🇺🇸 US',
-      event: 'Emplois Non-Agricoles NFP (Non-Farm Payrolls)',
-      impact: 'FORT' as const,
-      forecast: '175K',
-      actual: '182K',
-      previous: '165K',
-      bias: 'HAUSSIER' as const,
-    },
-    {
-      id: 'cal_fomc',
-      date: 'Mer. 19 Août 2026',
-      rawDate: '2026-08-19',
-      time: '18:00 UTC',
-      rawTimeUtc: '18:00',
-      country: '🇺🇸 US',
-      event: 'Décision de Taux FOMC & Conférence FED Powell',
-      impact: 'FORT' as const,
-      forecast: '5.00%',
-      actual: '5.00%',
-      previous: '5.25%',
-      bias: 'HAUSSIER' as const,
-    },
-    {
-      id: 'cal_pce',
-      date: 'Ven. 28 Août 2026',
-      rawDate: '2026-08-28',
-      time: '12:30 UTC',
-      rawTimeUtc: '12:30',
-      country: '🇺🇸 US',
-      event: 'Indice des Prix PCE Core (Mesure Clé FED)',
-      impact: 'FORT' as const,
-      forecast: '2.6%',
-      actual: '2.5%',
-      previous: '2.7%',
-      bias: 'HAUSSIER' as const,
-    },
-  ];
+  const economicEvents: EconomicCalendarEvent[] = liveMacroEvents.slice(0, 8);
 
-  let macroCalendarScore = 78;
+  const highImpactEvents = economicEvents.filter((e) => e.impact === 'FORT');
+  const bullishMacroCount = economicEvents.filter((e) => e.bias === 'HAUSSIER').length;
+  const bearishMacroCount = economicEvents.filter((e) => e.bias === 'BAISSIER').length;
+
+  let macroCalendarScore = 55;
+  if (economicEvents.length > 0) {
+    macroCalendarScore = Math.max(
+      25,
+      Math.min(90, 55 + (bullishMacroCount - bearishMacroCount) * 8)
+    );
+  }
+
   checklist.push({
     id: 'macro_check',
-    title: 'Calendrier Macro-Économique (FED / CPI / NFP / FOMC)',
+    title: 'Calendrier Macro-Économique Live (Forex Factory)',
     category: 'Calendrier Macro',
-    status: 'VALIDE',
-    description: `Données d'inflation IPC inférieures aux attentes (2.4% vs 2.5% prévus) et NFP solide (182K) : Climat d'assouplissement monétaire propice.`,
+    status: economicEvents.length === 0 ? 'ATTENTION' : bearishMacroCount > bullishMacroCount ? 'ATTENTION' : 'VALIDE',
+    description:
+      economicEvents.length > 0
+        ? `${economicEvents.length} annonce(s) macro live suivie(s) dont ${highImpactEvents.length} à impact fort.`
+        : 'Synchronisation du flux officiel Forex Factory en cours.',
   });
 
   // Calculate SMA 200 and EMA 200 over candles
@@ -711,23 +684,36 @@ export function evaluateMarketDecision(
     },
   ];
 
+  const dxyStr = dxyPrice > 0 ? `$${dxyPrice}` : 'N/D';
+  const silverStr = silverPrice > 0 ? `$${silverPrice}` : 'N/D';
+  const oilStr = oilPrice > 0 ? `$${oilPrice}` : 'N/D';
+
   const macroCorrelations = {
-    dxyPrice: 104.25,
-    dxyChange: -0.28,
-    silverPrice: 28.85,
-    silverChange: 1.45,
-    oilPrice: 78.40,
-    oilChange: 1.25,
-    riskPremiumScore: 84,
-    riskPremiumLabel: 'Prime de Risque Géopolitique Élevée (+4.8% sur Actifs Refuges)',
+    dxyPrice,
+    dxyChange,
+    silverPrice,
+    silverChange,
+    oilPrice,
+    oilChange,
+    riskPremiumScore: oilChange > 1 ? 82 : oilChange > 0 ? 68 : 52,
+    riskPremiumLabel: oilPrice > 0 ? `WTI Live : ${oilStr} (${oilChange >= 0 ? '+' : ''}${oilChange}%)` : 'Flux WTI en attente',
     centralBankGoldPurchasesTons: 1037,
-    centralBankLabel: 'Achats Massifs Banques Centrales BRICS (+1 037 tonnes/an)',
+    centralBankLabel: 'Données annuelles World Gold Council (+1 037 T/an)',
     counterIntuitiveReactions,
-    dxyCorrelationLabel: isCryptoOrGold
-      ? 'Corrélation Inverse Élevée (-0.84) : Repli du DXY ($104.25) très favorable pour ' + (asset?.symbol || 'cet actif')
-      : 'Invariance DXY (-0.25)',
-    silverCorrelationLabel: 'Corrélation Positive Directe (+0.91) avec l’Argent Physique (XAG/USD : $28.85)',
-    oilCorrelationLabel: 'Impact Direct du Pétrole WTI ($78.40/bbl, +1.25%) sur les Anticipations d’Inflation',
+    dxyCorrelationLabel:
+      dxyPrice > 0
+        ? isCryptoOrGold
+          ? `Corrélation inverse avec DXY en direct (${dxyStr}, ${dxyChange >= 0 ? '+' : ''}${dxyChange}%) pour ${asset?.symbol || 'cet actif'}`
+          : `Indice Dollar DXY en direct : ${dxyStr} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)`
+        : 'Flux DXY en cours de synchronisation',
+    silverCorrelationLabel:
+      silverPrice > 0
+        ? `Corrélation directe Argent XAG/USD en direct : ${silverStr} (${silverChange >= 0 ? '+' : ''}${silverChange}%)`
+        : 'Flux XAG/USD en cours de synchronisation',
+    oilCorrelationLabel:
+      oilPrice > 0
+        ? `Pétrole WTI en direct : ${oilStr}/bbl (${oilChange >= 0 ? '+' : ''}${oilChange}%)`
+        : 'Flux WTI en cours de synchronisation',
   };
 
   const movingAverages200H = {

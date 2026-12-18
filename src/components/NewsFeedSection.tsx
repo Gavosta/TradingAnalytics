@@ -22,9 +22,7 @@ import {
 } from 'lucide-react';
 import { NewsItem } from '../types';
 import { fetchForexFactoryNews } from '../services/forexFactoryNewsService';
-import { fetchYahooNews } from '../services/yahooNewsService';
-import { fetchMsnNews } from '../services/msnNewsService';
-import { fetchGoogleFinanceNews } from '../services/googleFinanceNewsService';
+import { getApiUrl } from '../utils/apiConfig';
 import { TIMEZONE_OPTIONS, formatNewsTimeWithOffset, parseNewsTimestampToMs } from '../utils/timezone';
 import { translateNewsItem, translateSentimentLabel } from '../utils/newsTranslator';
 
@@ -497,54 +495,40 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
     }
   }, [selectedTickers]);
 
-  const loadNews = async () => {
+  const loadNews = async (forceRefresh = false) => {
     setIsLoading(true);
     let items: NewsItem[] = [];
 
     try {
-      // Unconditionally aggregate across major financial news sources in parallel (Google Finance, Yahoo, MSN, Forex Factory)
-      const [gfinRes, yhRes, msnRes, ffRes] = await Promise.allSettled([
-        fetchGoogleFinanceNews(selectedTickers),
-        fetchYahooNews(selectedTickers),
-        fetchMsnNews(selectedTickers),
-        fetchForexFactoryNews(),
+      const params = new URLSearchParams();
+      if (selectedTickers.length > 0) params.set('tickers', selectedTickers.slice(0, 5).join(','));
+      if (forceRefresh) params.set('refresh', '1');
+      const qs = params.toString();
+
+      const [rssRes, ffRes] = await Promise.allSettled([
+        fetch(getApiUrl(`/api/news${qs ? `?${qs}` : ''}`), {
+          cache: 'no-store',
+          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(8000) : undefined,
+        }).then(async (r) => (r.ok ? ((await r.json())?.items as NewsItem[]) : [])),
+        fetchForexFactoryNews(forceRefresh),
       ]);
 
-      const gfinItems = gfinRes.status === 'fulfilled' && Array.isArray(gfinRes.value) ? gfinRes.value : [];
-      const yhItems = yhRes.status === 'fulfilled' && Array.isArray(yhRes.value) ? yhRes.value : [];
-      const msnItems = msnRes.status === 'fulfilled' && Array.isArray(msnRes.value) ? msnRes.value : [];
+      const rssItems = rssRes.status === 'fulfilled' && Array.isArray(rssRes.value) ? rssRes.value : [];
       const ffItems = ffRes.status === 'fulfilled' && Array.isArray(ffRes.value) ? ffRes.value : [];
 
-      // Interleave items from all sources to ensure rich representation
-      const combined: NewsItem[] = [];
-      const maxLen = Math.max(gfinItems.length, yhItems.length, msnItems.length, ffItems.length);
-      for (let i = 0; i < maxLen; i++) {
-        if (gfinItems[i]) combined.push(gfinItems[i]);
-        if (yhItems[i]) combined.push(yhItems[i]);
-        if (msnItems[i]) combined.push(msnItems[i]);
-        if (ffItems[i]) combined.push(ffItems[i]);
-      }
-
-      // If all feeds returned empty, use fallback news
-      if (combined.length === 0) {
-        combined.push(...getFallbackNews(selectedTickers));
-      }
+      const combined: NewsItem[] = [...rssItems, ...ffItems];
 
       // De-duplicate by normalized title
       const seenTitles = new Set<string>();
       items = combined.filter((item) => {
-        const key = item.title.slice(0, 30).toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (seenTitles.has(key)) return false;
+        const key = item.title.slice(0, 35).toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!key || seenTitles.has(key)) return false;
         seenTitles.add(key);
         return true;
       });
-
-      if (items.length < 5) {
-        items = [...items, ...getFallbackNews(selectedTickers)];
-      }
     } catch (e) {
-      console.warn('Error loading multi-source news:', e);
-      items = getFallbackNews(selectedTickers);
+      console.warn('Error loading live news:', e);
+      items = [];
     }
 
     // Sort strictly from newest to oldest by timestamp
@@ -566,21 +550,23 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   };
 
   useEffect(() => {
-    loadNews();
+    loadNews(false);
     const timer = setInterval(() => {
-      loadNews();
+      loadNews(false);
     }, 30000);
 
-    const handleKeysUpdated = () => {
-      loadNews();
+    const handleForceRefresh = () => {
+      loadNews(true);
     };
-    window.addEventListener('api_keys_updated', handleKeysUpdated);
-    window.addEventListener('account_connected_refresh', handleKeysUpdated);
+    window.addEventListener('api_keys_updated', handleForceRefresh);
+    window.addEventListener('account_connected_refresh', handleForceRefresh);
+    window.addEventListener('app_force_refresh', handleForceRefresh);
 
     return () => {
       clearInterval(timer);
-      window.removeEventListener('api_keys_updated', handleKeysUpdated);
-      window.removeEventListener('account_connected_refresh', handleKeysUpdated);
+      window.removeEventListener('api_keys_updated', handleForceRefresh);
+      window.removeEventListener('account_connected_refresh', handleForceRefresh);
+      window.removeEventListener('app_force_refresh', handleForceRefresh);
     };
   }, [selectedTickers, activeSource]);
 
@@ -715,8 +701,8 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 {language === 'fr'
-                  ? 'Agrégation institutionnelle multicanale en temps réel (Google, Yahoo, MSN, Forex Factory) avec filtrage par actif et sentiment.'
-                  : 'Multi-source real-time financial aggregation (Google, Yahoo, MSN, Forex Factory) with asset filtering and sentiment tags.'}
+                  ? 'Agrégation institutionnelle multicanale en temps réel (Google, Yahoo, CNBC, MarketWatch, Forex Factory) avec filtrage par actif et sentiment.'
+                  : 'Multi-source real-time financial aggregation (Google, Yahoo, CNBC, MarketWatch, Forex Factory) with asset filtering and sentiment tags.'}
               </p>
               <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 flex items-center gap-1">
@@ -726,7 +712,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                   <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse"></span> Yahoo Finance
                 </span>
                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></span> MSN Money
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></span> CNBC & MarketWatch
                 </span>
                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse"></span> Forex Factory
@@ -758,7 +744,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               </span>
             )}
             <button
-              onClick={loadNews}
+              onClick={() => loadNews(true)}
               disabled={isLoading}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 text-xs font-medium transition-all"
             >
@@ -1045,6 +1031,26 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               : "Loading and aggregating live news..."}
           </p>
         </div>
+      ) : newsList.length === 0 ? (
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-400 space-y-3">
+          <p className="font-semibold text-slate-300">
+            {language === 'fr'
+              ? 'Les flux RSS financiers en direct sont temporairement inaccessibles.'
+              : 'Live financial RSS feeds are temporarily unreachable.'}
+          </p>
+          <p className="text-xs">
+            {language === 'fr'
+              ? "Aucune actualité générique n'est affichée. Cliquez ci-dessous pour relancer la synchronisation en direct."
+              : 'No generic fallback news is displayed. Click below to retry live synchronization.'}
+          </p>
+          <button
+            onClick={() => loadNews(true)}
+            className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{language === 'fr' ? 'Recharger les flux en direct' : 'Reload live feeds'}</span>
+          </button>
+        </div>
       ) : filteredNewsList.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-400 space-y-3">
           <p className="font-semibold text-slate-300">
@@ -1107,6 +1113,14 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                           badgeClass = 'bg-purple-500/15 text-purple-300 border-purple-500/40';
                           dot = '🟣';
                           label = 'Yahoo Finance';
+                        } else if (s.includes('cnbc')) {
+                          badgeClass = 'bg-sky-500/15 text-sky-300 border-sky-500/40';
+                          dot = '🔵';
+                          label = 'CNBC Markets';
+                        } else if (s.includes('marketwatch')) {
+                          badgeClass = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+                          dot = '🟢';
+                          label = 'MarketWatch';
                         } else if (s.includes('msn') || s.includes('microsoft')) {
                           badgeClass = 'bg-sky-500/15 text-sky-300 border-sky-500/40';
                           dot = '🔵';
@@ -1224,131 +1238,4 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   );
 };
 
-/**
- * Fallback real-time news data with dynamic exact timestamps relative to current time
- */
-function getFallbackNews(tickers: string[]): NewsItem[] {
-  const now = new Date();
-
-  const makePublishedStr = (minutesAgo: number) => {
-    const d = new Date(now.getTime() - minutesAgo * 60 * 1000);
-    const YYYY = d.getUTCFullYear();
-    const MM = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const DD = String(d.getUTCDate()).padStart(2, '0');
-    const hh = String(d.getUTCHours()).padStart(2, '0');
-    const mm = String(d.getUTCMinutes()).padStart(2, '0');
-    const ss = String(d.getUTCSeconds()).padStart(2, '0');
-    return `${YYYY}${MM}${DD}T${hh}${mm}${ss}`;
-  };
-
-  const allFallback: NewsItem[] = [
-    {
-      id: 'news-idx-1',
-      title: 'Nasdaq 100 (NAS100) & S&P 500 : Rebond soutenu par le secteur technologique et la baisse de l’inflation',
-      url: 'https://finance.yahoo.com',
-      time_published: makePublishedStr(8),
-      authors: ['Wall Street Journal'],
-      summary: 'Les contrats à terme sur le Nasdaq 100 et le S&P 500 affichent une dynamique haussière marquée. L’indice Dollar US (USDX / DXY) recule légèrement, favorisant les actifs à risque.',
-      banner_image: null,
-      source: 'WSJ Financial',
-      overall_sentiment_score: 0.45,
-      overall_sentiment_label: 'Bullish',
-      ticker_sentiment: [
-        { ticker: 'NAS100', relevance_score: '0.95', ticker_sentiment_score: '0.5', ticker_sentiment_label: 'Bullish' },
-        { ticker: 'US500', relevance_score: '0.9', ticker_sentiment_score: '0.4', ticker_sentiment_label: 'Bullish' },
-        { ticker: 'USDX', relevance_score: '0.7', ticker_sentiment_score: '-0.2', ticker_sentiment_label: 'Somewhat-Bearish' },
-      ],
-    },
-    {
-      id: 'news-idx-2',
-      title: 'Indice Dollar US (USDX) & Dow Jones (US30) : La Réserve Fédérale confirme sa trajectoire monétaire',
-      url: 'https://bloomberg.com',
-      time_published: makePublishedStr(20),
-      authors: ['Bloomberg Markets'],
-      summary: 'Le Dollar Index (DXY) se stabilise autour des 99.92 points. Le Dow Jones (US30) enregistre de solides gains grâce aux valeurs industrielles et financières.',
-      banner_image: null,
-      source: 'Bloomberg',
-      overall_sentiment_score: 0.25,
-      overall_sentiment_label: 'Somewhat-Bullish',
-      ticker_sentiment: [
-        { ticker: 'USDX', relevance_score: '0.95', ticker_sentiment_score: '0.1', ticker_sentiment_label: 'Neutral' },
-        { ticker: 'US30', relevance_score: '0.9', ticker_sentiment_score: '0.3', ticker_sentiment_label: 'Bullish' },
-        { ticker: 'GER40', relevance_score: '0.6', ticker_sentiment_score: '0.2', ticker_sentiment_label: 'Somewhat-Bullish' },
-      ],
-    },
-    {
-      id: 'news-1',
-      title: 'Bitcoin & Actifs Numériques : Les flux institutionnels atteignent un sommet historique',
-      url: 'https://finance.yahoo.com',
-      time_published: makePublishedStr(25),
-      authors: ['Bloomberg Markets'],
-      summary: 'Les ETFs Bitcoin et Ethereum enregistrent leur plus forte semaine d’inflows de l’année suite aux chiffres d’inflation aux États-Unis jugés favorables par les analystes.',
-      banner_image: null,
-      source: 'Bloomberg',
-      overall_sentiment_score: 0.35,
-      overall_sentiment_label: 'Bullish',
-      ticker_sentiment: [
-        { ticker: 'BTC', relevance_score: '0.9', ticker_sentiment_score: '0.4', ticker_sentiment_label: 'Bullish' },
-        { ticker: 'ETH', relevance_score: '0.8', ticker_sentiment_score: '0.3', ticker_sentiment_label: 'Bullish' },
-      ],
-    },
-    {
-      id: 'news-2',
-      title: 'NVIDIA & Semi-Conducteurs : Nouvelle avancée dans la livraison de puces IA de nouvelle génération',
-      url: 'https://reuters.com',
-      time_published: makePublishedStr(45),
-      authors: ['Reuters Tech'],
-      summary: 'NVIDIA annonce des partenariats stratégiques majeurs pour accélérer le déploiement des centres de données haute performance en Europe et en Asie.',
-      banner_image: null,
-      source: 'Reuters',
-      overall_sentiment_score: 0.42,
-      overall_sentiment_label: 'Bullish',
-      ticker_sentiment: [
-        { ticker: 'NVDA', relevance_score: '0.95', ticker_sentiment_score: '0.5', ticker_sentiment_label: 'Bullish' },
-        { ticker: 'AAPL', relevance_score: '0.6', ticker_sentiment_score: '0.2', ticker_sentiment_label: 'Somewhat-Bullish' },
-      ],
-    },
-    {
-      id: 'news-3',
-      title: 'Marché des Devises EUR/USD & DAX 40 (GER40) : Réaction suite aux déclarations de la BCE',
-      url: 'https://ft.com',
-      time_published: makePublishedStr(75),
-      authors: ['Financial Times'],
-      summary: 'L’Euro et l’indice allemand DAX 40 (GER40) consolident alors que les investisseurs analysent la trajectoire des taux directeurs européens.',
-      banner_image: null,
-      source: 'Financial Times',
-      overall_sentiment_score: 0.05,
-      overall_sentiment_label: 'Neutral',
-      ticker_sentiment: [
-        { ticker: 'EURUSD', relevance_score: '0.9', ticker_sentiment_score: '0.0', ticker_sentiment_label: 'Neutral' },
-        { ticker: 'GER40', relevance_score: '0.85', ticker_sentiment_score: '0.1', ticker_sentiment_label: 'Neutral' },
-      ],
-    },
-    {
-      id: 'news-4',
-      title: 'Tesla : Progression des ventes et intégration des puces graphiques avancées',
-      url: 'https://wsj.com',
-      time_published: makePublishedStr(110),
-      authors: ['Wall Street Journal'],
-      summary: 'Les livraisons mondiales de véhicules Tesla dépassent les prévisions des analystes de Wall Street, propulsées par la demande en Amérique du Nord.',
-      banner_image: null,
-      source: 'WSJ',
-      overall_sentiment_score: 0.28,
-      overall_sentiment_label: 'Somewhat-Bullish',
-      ticker_sentiment: [
-        { ticker: 'TSLA', relevance_score: '0.95', ticker_sentiment_score: '0.3', ticker_sentiment_label: 'Bullish' },
-      ],
-    },
-  ];
-
-  if (!tickers || tickers.length === 0) return allFallback;
-
-  const filtered = allFallback.filter((item) =>
-    item.ticker_sentiment.some((ts) =>
-      tickers.some((t) => t.toUpperCase().includes(ts.ticker.toUpperCase()))
-    )
-  );
-
-  return filtered.length > 0 ? filtered : allFallback;
-}
 

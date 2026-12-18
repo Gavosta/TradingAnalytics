@@ -37,8 +37,8 @@ import {
   Ruler,
 } from 'lucide-react';
 import { Asset, Candle, Timeframe, DrawingToolType, ChartDrawing, ChartPoint } from '../types';
-import { generateLiveTick, generateOlderHistoricalCandles } from '../utils/marketData';
 import { fetchUnifiedCandles } from '../services/unifiedMarketData';
+import { connectBinanceStream, toBinancePair } from '../services/realtimeMarket';
 import { TIMEZONE_OPTIONS, formatUnixTimestampWithOffset, getRemainingSecondsForTimeframe, formatCountdownTime } from '../utils/timezone';
 import { calculatePriceScaleTicks, formatPriceDetailed } from '../utils/priceFormatter';
 import { LiveCandleBadge } from './LiveCandleBadge';
@@ -1196,11 +1196,11 @@ const MultiChartTile: React.FC<MultiChartTileProps> = ({
     return matchesCat && (matchSymbol || matchName || matchFrenchMetal || matchFrenchAction || matchFrenchIndice || matchFrenchCrypto || matchFrenchForex);
   });
 
-  const loadCandles = async () => {
+  const loadCandles = async (forceRefresh = false) => {
     setIsSyncing(true);
     try {
-      const res = await fetchUnifiedCandles(asset.symbol, tile.timeframe, asset.price, asset.decimals, feedSource);
-      if (res && res.candles.length > 0) {
+      const res = await fetchUnifiedCandles(asset.symbol, tile.timeframe, asset.price, asset.decimals, feedSource, forceRefresh);
+      if (res) {
         setCandles(res.candles);
         setProviderInfo({ provider: res.provider, isFailover: res.isFailover });
       }
@@ -1213,68 +1213,91 @@ const MultiChartTile: React.FC<MultiChartTileProps> = ({
   useEffect(() => {
     let isSubscribed = true;
 
-    async function initialLoad() {
-      const res = await fetchUnifiedCandles(asset.symbol, tile.timeframe, asset.price, asset.decimals, feedSource);
-      if (isSubscribed && res && res.candles.length > 0) {
+    async function initialLoad(forceRefresh = false) {
+      const res = await fetchUnifiedCandles(asset.symbol, tile.timeframe, asset.price, asset.decimals, feedSource, forceRefresh);
+      if (isSubscribed && res) {
         setCandles(res.candles);
         setProviderInfo({ provider: res.provider, isFailover: res.isFailover });
       }
     }
 
-    initialLoad();
+    initialLoad(true);
 
     const handleSync = () => {
-      if (isSubscribed) initialLoad();
+      if (isSubscribed) initialLoad(true);
     };
 
     window.addEventListener('api_keys_updated', handleSync);
     window.addEventListener('api_key_rate_limited', handleSync);
+    window.addEventListener('app_force_refresh', handleSync);
 
     return () => {
       isSubscribed = false;
       window.removeEventListener('api_keys_updated', handleSync);
       window.removeEventListener('api_key_rate_limited', handleSync);
+      window.removeEventListener('app_force_refresh', handleSync);
     };
   }, [tile.assetSymbol, tile.timeframe, asset.symbol, feedSource]);
 
-  // Auto-extend candle history up to 2,500 candles to support 2,000 candle Replay backtests seamlessly
+  // Real-time stream for this tile (Binance WebSocket for crypto/gold, 5s real public polling for others)
   useEffect(() => {
-    if (candles.length > 0 && candles.length < 2500) {
-      const needed = 2500 - candles.length;
-      const older = generateOlderHistoricalCandles(candles[0], tile.timeframe, asset.price, needed, asset.decimals);
-      setCandles([...older, ...candles]);
-    }
-  }, [candles.length, tile.timeframe, asset.price, asset.decimals]);
+    if (isReplayActive) return;
 
-  // Tick simulation interval for this tile
-  useEffect(() => {
-    if (!globalSimulating || isReplayActive) return;
-
-    const intervalMs = Math.max(250, 1000 / globalSimSpeed);
-    const timer = setInterval(() => {
-      setCandles((prevCandles) => {
-        if (prevCandles.length === 0) return prevCandles;
-        const last = prevCandles[prevCandles.length - 1];
-        const updated = generateLiveTick(last, asset.decimals, tile.timeframe);
-
-        if (onUpdateAssetPrice && updated.close !== asset.price) {
-          setTimeout(() => {
-            onUpdateAssetPrice(asset.symbol, updated.close);
-          }, 0);
+    if (toBinancePair(asset.symbol, asset.category)) {
+      const unsubscribe = connectBinanceStream(asset.symbol, tile.timeframe, (liveCandle, livePrice) => {
+        if (onUpdateAssetPrice && Math.abs(livePrice - asset.price) > 0.0001) {
+          onUpdateAssetPrice(asset.symbol, livePrice);
         }
-
-        if (updated.time > last.time) {
-          return [...prevCandles.slice(1), updated];
-        } else {
-          const newArr = [...prevCandles];
-          newArr[newArr.length - 1] = updated;
-          return newArr;
-        }
+        setCandles((prevCandles) => {
+          if (prevCandles.length === 0) return [liveCandle];
+          const last = prevCandles[prevCandles.length - 1];
+          if (liveCandle.time === last.time) {
+            const updated = [...prevCandles];
+            updated[updated.length - 1] = {
+              ...last,
+              close: livePrice,
+              high: Math.max(last.high, livePrice),
+              low: Math.min(last.low, livePrice),
+              volume: liveCandle.volume,
+            };
+            return updated;
+          } else if (liveCandle.time > last.time) {
+            return [...prevCandles.slice(1), liveCandle];
+          }
+          return prevCandles;
+        });
       });
-    }, intervalMs);
+      return () => unsubscribe();
+    }
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetchUnifiedCandles(asset.symbol, tile.timeframe, asset.price, asset.decimals, feedSource, true);
+        if (res && res.candles.length > 0) {
+          const latest = res.candles[res.candles.length - 1];
+          if (onUpdateAssetPrice && Math.abs(latest.close - asset.price) > 0.0001) {
+            onUpdateAssetPrice(asset.symbol, latest.close);
+          }
+          setCandles((prevCandles) => {
+            if (prevCandles.length === 0) return res.candles;
+            const last = prevCandles[prevCandles.length - 1];
+            if (latest.time === last.time) {
+              const updated = [...prevCandles];
+              updated[updated.length - 1] = latest;
+              return updated;
+            } else if (latest.time > last.time) {
+              return [...prevCandles.slice(1), latest];
+            }
+            return prevCandles;
+          });
+        }
+      } catch {
+        // retain current real candles
+      }
+    }, 5000);
 
     return () => clearInterval(timer);
-  }, [globalSimulating, globalSimSpeed, asset.symbol, asset.decimals, tile.timeframe, isReplayActive]);
+  }, [asset.symbol, asset.category, asset.decimals, tile.timeframe, feedSource, isReplayActive]);
 
   // Mouse Wheel Zoom Listener
   useEffect(() => {
@@ -2196,7 +2219,7 @@ const MultiChartTile: React.FC<MultiChartTileProps> = ({
           </div>
 
           <button
-            onClick={loadCandles}
+            onClick={() => loadCandles(true)}
             disabled={isSyncing}
             className={`p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors ${
               isSyncing ? 'animate-spin opacity-60' : ''

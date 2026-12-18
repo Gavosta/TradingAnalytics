@@ -59,15 +59,14 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
 
   const [lastSyncTime, setLastSyncTime] = useState<string>(() => formatNowTime(utcOffsetHours));
 
-  // Periodic Auto-refresh sync timer every 2s for high-frequency precision
+  // Clock display timer (does not trigger global network fetches every 2s)
   useEffect(() => {
     setLastSyncTime(formatNowTime(utcOffsetHours));
     const timer = setInterval(() => {
       setLastSyncTime(formatNowTime(utcOffsetHours));
-      onRefresh?.();
     }, 2000);
     return () => clearInterval(timer);
-  }, [onRefresh, utcOffsetHours]);
+  }, [utcOffsetHours]);
 
   const handleManualRefresh = () => {
     setIsRefreshing(true);
@@ -186,44 +185,57 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
             <Flame className="w-3.5 h-3.5 text-amber-400" />
             <span>{t('decision.oilRiskPremium', 'Pétrole WTI & Prime Risque')}</span>
           </div>
-          <div className="flex items-center justify-between font-mono text-[11px]">
-            <span className="text-slate-300">WTI Crude: <strong>${decision.macroCorrelations.oilPrice}</strong></span>
-            <span className="text-amber-400 font-bold">+{decision.macroCorrelations.oilChange}%</span>
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <span className="text-slate-300">
+                WTI Crude: <strong>{decision.macroCorrelations.oilPrice > 0 ? `$${decision.macroCorrelations.oilPrice}` : 'Sync...'}</strong>
+              </span>
+              <span className={`${decision.macroCorrelations.oilChange >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-bold`}>
+                {decision.macroCorrelations.oilChange >= 0 ? '+' : ''}
+                {decision.macroCorrelations.oilChange}%
+              </span>
+            </div>
+            <div className="text-[10px] text-amber-300 font-mono truncate">
+              {decision.macroCorrelations.riskPremiumLabel}
+            </div>
           </div>
-          <div className="text-[10px] text-amber-300 font-mono truncate">
-            {decision.macroCorrelations.riskPremiumLabel}
-          </div>
-        </div>
 
-        {/* Achats Banques Centrales */}
-        <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-            <Landmark className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{t('decision.centralBanks', 'Banques Centrales (BRICS)')}</span>
+          {/* Achats Banques Centrales */}
+          <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
+            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+              <Landmark className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{t('decision.centralBanks', 'Banques Centrales (BRICS)')}</span>
+            </div>
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <span className="text-slate-300">{t('decision.goldAccumulation', 'Accumulation Or:')}</span>
+              <span className="text-emerald-400 font-bold">
+                {decision.macroCorrelations.centralBankGoldPurchasesTons > 0
+                  ? `${decision.macroCorrelations.centralBankGoldPurchasesTons} T/${t('decision.yearShort', 'an')}`
+                  : 'Sync...'}
+              </span>
+            </div>
+            <div className="text-[10px] text-emerald-400 font-mono truncate">
+              {decision.macroCorrelations.centralBankLabel}
+            </div>
           </div>
-          <div className="flex items-center justify-between font-mono text-[11px]">
-            <span className="text-slate-300">{t('decision.goldAccumulation', 'Accumulation Or:')}</span>
-            <span className="text-emerald-400 font-bold">{decision.macroCorrelations.centralBankGoldPurchasesTons} T/{t('decision.yearShort', 'an')}</span>
-          </div>
-          <div className="text-[10px] text-emerald-400 font-mono truncate">
-            {decision.macroCorrelations.centralBankLabel}
-          </div>
-        </div>
 
-        {/* DXY & XAG/USD Silver */}
-        <div className="space-y-1 sm:border-l sm:border-slate-800 sm:pl-3">
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-            <Globe className="w-3.5 h-3.5 text-cyan-400" />
-            <span>DXY ($104.25) & Silver ($28.85)</span>
+          {/* DXY & XAG/USD Silver */}
+          <div className="space-y-1 sm:border-l sm:border-slate-800 sm:pl-3">
+            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+              <Globe className="w-3.5 h-3.5 text-cyan-400" />
+              <span>DXY & Silver Live</span>
+            </div>
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <span className="text-slate-300">
+                DXY: <strong>{decision.macroCorrelations.dxyPrice > 0 ? `$${decision.macroCorrelations.dxyPrice}` : 'Sync...'}</strong>
+              </span>
+              <span className="text-cyan-300 font-bold">
+                Silver: {decision.macroCorrelations.silverPrice > 0 ? `$${decision.macroCorrelations.silverPrice}` : 'Sync...'}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 truncate">
+              {decision.macroCorrelations.dxyCorrelationLabel}
+            </div>
           </div>
-          <div className="flex items-center justify-between font-mono text-[11px]">
-            <span className="text-slate-300">DXY: <strong>${decision.macroCorrelations.dxyPrice}</strong></span>
-            <span className="text-cyan-300 font-bold">Silver: ${decision.macroCorrelations.silverPrice}</span>
-          </div>
-          <div className="text-[10px] text-slate-400 truncate">
-            {decision.macroCorrelations.dxyCorrelationLabel}
-          </div>
-        </div>
 
         {/* 200 H1 Candles Trend (EMA200 & SMA200) */}
         <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
@@ -439,7 +451,9 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                   <Flame className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>{language === 'fr' ? 'Pétrole WTI / Brent & Prime de Risque' : 'WTI / Brent Crude & Risk Premium'}</span>
                 </span>
-                <span className="font-mono font-bold text-amber-400 text-sm">$78.40 / bbl</span>
+                <span className="font-mono font-bold text-amber-400 text-sm">
+                  {decision.macroCorrelations.oilPrice > 0 ? `$${decision.macroCorrelations.oilPrice} / bbl` : 'Sync...'}
+                </span>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
                 {language === 'fr' 
@@ -617,8 +631,12 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-2.5">
-            {decision.economicEvents.map((evt) => {
-              let displayDate = evt.date || (language === 'fr' ? 'Août 2026' : 'August 2026');
+            {decision.economicEvents.length === 0 ? (
+              <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-lg text-center text-xs text-slate-400">
+                {language === 'fr' ? 'Synchronisation du calendrier macro Forex Factory en cours...' : 'Syncing live Forex Factory calendar...'}
+              </div>
+            ) : decision.economicEvents.map((evt) => {
+              let displayDate = evt.date || '';
               let displayTime = evt.time;
 
               if (evt.rawDate && evt.rawTimeUtc && utcOffsetHours !== undefined) {

@@ -2,13 +2,14 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   Asset,
   Candle,
+  EconomicCalendarEvent,
   TechnicalIndicatorsConfig,
   Timeframe,
   TradingJournalEntry,
   TradeScenario,
   StockPortfolioItem,
 } from './types';
-import { INITIAL_ASSETS, generateCandleHistory, generateLiveTick, generateOlderHistoricalCandles } from './utils/marketData';
+import { INITIAL_ASSETS } from './utils/marketData';
 import { evaluateMarketDecision } from './utils/technicalIndicators';
 import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
@@ -22,12 +23,13 @@ import { MacroBasicsForDummiesCard } from './components/MacroBasicsForDummiesCar
 import { TaxOptimizationSection } from './components/TaxOptimizationSection';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
 import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
-import { fetchUnifiedCandles, FeedSourceType } from './services/unifiedMarketData';
+import { fetchUnifiedCandles, fetchOlderRealCandles, fetchPublicQuotes, FeedSourceType } from './services/unifiedMarketData';
 import {
-  fetchBinanceCandles,
   fetchBinance24hTickers,
   connectBinanceStream,
+  toBinancePair,
 } from './services/realtimeMarket';
+import { fetchForexFactoryEvents } from './services/forexFactoryService';
 import { auth, onAuthStateChanged, User } from './services/firebase';
 import {
   loadUserData,
@@ -52,18 +54,19 @@ const DEFAULT_PORTFOLIO_STOCKS: StockPortfolioItem[] = [];
 export default function App() {
   const { language, setLanguage } = useLanguage();
   const [assets, setAssets] = useState<Asset[]>(() => {
+    const dedupe = (list: Asset[]) => Array.from(new Map(list.map((a) => [a.symbol, a])).values());
     try {
       const saved = localStorage.getItem('trading_app_custom_assets_v1');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return dedupe(parsed);
         }
       }
     } catch {
       // fallback
     }
-    return INITIAL_ASSETS;
+    return dedupe(INITIAL_ASSETS);
   });
   const [activeAsset, setActiveAsset] = useState<Asset>(() => {
     try {
@@ -434,7 +437,7 @@ export default function App() {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return ['FORT', 'MOYEN'];
+    return ['FORT', 'MOYEN', 'FAIBLE'];
   });
 
   const [macroCurrencies, setMacroCurrencies] = useState<string[]>(() => {
@@ -635,16 +638,31 @@ export default function App() {
     [currentUser?.uid, buildSyncPayload, serializeSyncPayload]
   );
 
-  // Flush data before unload/close window
+  // Flush pending data before unload/hide/close window so no modification is ever lost
   useEffect(() => {
-    const handleUnload = () => {
+    const handleFlush = () => {
       if (currentUser?.uid) {
         flushCurrentUserData(currentUser.uid);
+      } else {
+        const payload = buildSyncPayload();
+        persistUserBundleToLocalStorage('local', payload);
       }
     };
-    window.addEventListener('beforeunload', handleUnload);
-    return () => window.removeEventListener('beforeunload', handleUnload);
-  }, [currentUser?.uid, flushCurrentUserData]);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleFlush();
+      }
+    };
+
+    window.addEventListener('beforeunload', handleFlush);
+    window.addEventListener('pagehide', handleFlush);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', handleFlush);
+      window.removeEventListener('pagehide', handleFlush);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [currentUser?.uid, flushCurrentUserData, buildSyncPayload]);
 
   // Listen to Firebase Auth state change & restore user data from Firestore
   useEffect(() => {
@@ -793,12 +811,33 @@ export default function App() {
       .then((savedData) => {
         if (loadedUidRef.current !== uid) return;
 
+        // Check if there are any unsynced pre-login local edits in 'local' bundle
+        let hasPreLoginLocal = false;
+        try {
+          const preLoginRaw = localStorage.getItem('trading_app_user_cloud_data_local');
+          if (preLoginRaw && isFirebaseCloudUser(uid)) {
+            const preLoginData = JSON.parse(preLoginRaw) as UserSavedData;
+            if (preLoginData && (
+              (Array.isArray(preLoginData.journalEntries) && preLoginData.journalEntries.length > 0) ||
+              (Array.isArray(preLoginData.portfolioStocks) && preLoginData.portfolioStocks.length > 0)
+            )) {
+              hasPreLoginLocal = true;
+            }
+            localStorage.removeItem('trading_app_user_cloud_data_local');
+          }
+        } catch {
+          // ignore
+        }
+
         if (savedData) {
           applyCloudDataToState(savedData, true);
           setLastSyncedAt(new Date());
           setSyncError(null);
           setSyncStatus(isFirebaseCloudUser(uid) ? 'synced' : 'local');
           window.dispatchEvent(new CustomEvent('account_connected_refresh'));
+          if (hasPreLoginLocal) {
+            forceSyncAllData(undefined, true);
+          }
         } else {
           // First-time cloud account: upload existing local workspace to Firestore
           forceSyncAllData(undefined, true);
@@ -867,13 +906,35 @@ export default function App() {
     return result;
   }, [currentUser?.uid, buildSyncPayload, serializeSyncPayload, applyCloudDataToState]);
 
-  // Auto-save changes to Firestore & LocalStorage when user makes modifications (single 650ms debounce)
+  // Re-sync automatically when browser comes back online
   useEffect(() => {
-    if (!currentUser?.uid) return;
-    if (!isCloudDataLoadedRef.current) return;
+    const handleOnline = () => {
+      if (currentUser?.uid) {
+        handleManualUserSync();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [currentUser?.uid, handleManualUserSync]);
 
+  // Auto-save every modification to Firestore & LocalStorage automatically
+  useEffect(() => {
     const payload = buildSyncPayload();
     const serialized = serializeSyncPayload(payload);
+
+    if (!currentUser?.uid) {
+      if (serialized !== lastSavedDataRef.current) {
+        lastSavedDataRef.current = serialized;
+        persistUserBundleToLocalStorage('local', {
+          ...payload,
+          userId: 'local',
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      return;
+    }
+
+    if (!isCloudDataLoadedRef.current) return;
 
     if (serialized === lastSavedDataRef.current) {
       return;
@@ -984,26 +1045,139 @@ export default function App() {
     direction?: 'BUY' | 'SELL';
   }>({});
 
-  // Periodic 24h ticker refresh for all assets from real market exchanges
+  const assetsRef = useRef<Asset[]>(assets);
   useEffect(() => {
-    let isMounted = true;
-    const refreshTickers = async () => {
-      const tickerMap = await fetchBinance24hTickers();
-      if (!tickerMap || !isMounted) return;
+    assetsRef.current = assets;
+  }, [assets]);
 
+  const [isRefreshingAll, setIsRefreshingAll] = useState(false);
+  const [liveMacroEvents, setLiveMacroEvents] = useState<EconomicCalendarEvent[]>([]);
+
+  // Fetch live Forex Factory events for Decision Engine confluence
+  const loadLiveMacroSummary = useCallback(async (forceRefresh = false) => {
+    try {
+      const result = await fetchForexFactoryEvents(forceRefresh);
+      if (result && Array.isArray(result.events) && result.events.length > 0) {
+        const mapped: EconomicCalendarEvent[] = result.events
+          .filter((e) => e.impact === 'FORT' || e.impact === 'MOYEN')
+          .slice(0, 10)
+          .map((e) => ({
+            id: e.id,
+            date: e.dateDisplay || e.date,
+            rawDate: e.date,
+            time: `${e.time} UTC`,
+            rawTimeUtc: e.time,
+            country: e.country,
+            event: e.event,
+            impact: e.impact,
+            forecast: e.forecast,
+            actual: e.actual,
+            previous: e.previous,
+            bias: e.bias,
+          }));
+        setLiveMacroEvents(mapped);
+      }
+    } catch {
+      // keep existing live macro summary
+    }
+  }, []);
+
+  // Refresh ALL live market quotes (Crypto via Binance + Indices/Forex/Stocks/Commodities via Public Yahoo Quotes)
+  const refreshAllMarketQuotes = useCallback(async (forceRefresh = false) => {
+    const currentList = assetsRef.current;
+    const nonBinanceSymbols: string[] = [];
+    currentList.forEach((a) => {
+      if (!toBinancePair(a.symbol, a.category)) {
+        nonBinanceSymbols.push(a.symbol);
+      }
+    });
+
+    const [tickerMap, publicQuoteMap] = await Promise.all([
+      fetchBinance24hTickers().catch(() => null),
+      nonBinanceSymbols.length > 0
+        ? fetchPublicQuotes(nonBinanceSymbols, forceRefresh).catch(() => ({}))
+        : Promise.resolve({}),
+    ]);
+
+    setAssets((prevList) =>
+      prevList.map((asset) => {
+        const binanceKey = toBinancePair(asset.symbol, asset.category);
+        if (binanceKey && tickerMap && tickerMap[binanceKey]) {
+          const data = tickerMap[binanceKey];
+          return {
+            ...asset,
+            price: data.price,
+            change24h: data.change24h,
+            change24hAmount: data.change24hAmount,
+            high24h: data.high24h,
+            low24h: data.low24h,
+            volume24h: data.volume24h,
+          };
+        }
+        const pq = (publicQuoteMap as Record<string, any>)[asset.symbol];
+        if (pq && pq.price > 0) {
+          return {
+            ...asset,
+            price: pq.price,
+            change24h: pq.change24h,
+            change24hAmount: pq.change24hAmount,
+            high24h: pq.high24h || asset.high24h,
+            low24h: pq.low24h || asset.low24h,
+            volume24h: pq.volume24h || asset.volume24h,
+          };
+        }
+        return asset;
+      })
+    );
+
+    setActiveAsset((prev) => {
+      const binanceKey = toBinancePair(prev.symbol, prev.category);
+      if (binanceKey && tickerMap && tickerMap[binanceKey]) {
+        const data = tickerMap[binanceKey];
+        return {
+          ...prev,
+          price: data.price,
+          change24h: data.change24h,
+          change24hAmount: data.change24hAmount,
+          high24h: data.high24h,
+          low24h: data.low24h,
+          volume24h: data.volume24h,
+        };
+      }
+      const pq = (publicQuoteMap as Record<string, any>)[prev.symbol];
+      if (pq && pq.price > 0) {
+        return {
+          ...prev,
+          price: pq.price,
+          change24h: pq.change24h,
+          change24hAmount: pq.change24hAmount,
+          high24h: pq.high24h || prev.high24h,
+          low24h: pq.low24h || prev.low24h,
+          volume24h: pq.volume24h || prev.volume24h,
+        };
+      }
+      return prev;
+    });
+  }, []);
+
+  // Periodic live ticker refresh on app open and continuous polling
+  useEffect(() => {
+    refreshAllMarketQuotes(true);
+    loadLiveMacroSummary(false);
+
+    const fastBinanceInterval = setInterval(async () => {
+      const tickerMap = await fetchBinance24hTickers().catch(() => null);
+      if (!tickerMap) return;
       setAssets((prevList) =>
         prevList.map((asset) => {
-          const binanceKey = asset.symbol === 'BTC/USD' ? 'BTCUSDT' :
-                            asset.symbol === 'ETH/USD' ? 'ETHUSDT' :
-                            asset.symbol === 'SOL/USD' ? 'SOLUSDT' :
-                            asset.symbol === 'XAU/USD' ? 'PAXGUSDT' : null;
-
+          const binanceKey = toBinancePair(asset.symbol, asset.category);
           if (binanceKey && tickerMap[binanceKey]) {
             const data = tickerMap[binanceKey];
             return {
               ...asset,
               price: data.price,
               change24h: data.change24h,
+              change24hAmount: data.change24hAmount,
               high24h: data.high24h,
               low24h: data.low24h,
               volume24h: data.volume24h,
@@ -1012,95 +1186,142 @@ export default function App() {
           return asset;
         })
       );
+    }, 5000);
+
+    const publicQuotesInterval = setInterval(() => {
+      refreshAllMarketQuotes(false);
+    }, 15000);
+
+    const macroInterval = setInterval(() => {
+      loadLiveMacroSummary(false);
+    }, 300000);
+
+    return () => {
+      clearInterval(fastBinanceInterval);
+      clearInterval(publicQuotesInterval);
+      clearInterval(macroInterval);
+    };
+  }, [refreshAllMarketQuotes, loadLiveMacroSummary]);
+
+  // Global manual + app-open/focus refresh coordinator
+  const lastFocusRefreshRef = useRef<number>(Date.now());
+  const handleRefreshAll = useCallback(async () => {
+    setIsRefreshingAll(true);
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          regs.forEach((reg) => reg.update().catch(() => {}));
+        }).catch(() => {});
+      }
+
+      window.dispatchEvent(new CustomEvent('app_force_refresh'));
+      await Promise.allSettled([
+        refreshAllMarketQuotes(true),
+        loadLiveMacroSummary(true),
+        currentUser?.uid ? handleManualUserSync() : Promise.resolve(),
+      ]);
+    } finally {
+      setTimeout(() => setIsRefreshingAll(false), 450);
+    }
+  }, [refreshAllMarketQuotes, loadLiveMacroSummary, currentUser?.uid, handleManualUserSync]);
+
+  // Auto-update whenever the user opens/returns to or focuses the app (throttled >= 10s)
+  useEffect(() => {
+    const triggerLifecycleRefresh = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 10_000) return;
+      lastFocusRefreshRef.current = now;
+      handleRefreshAll();
     };
 
-    refreshTickers();
-    const interval = setInterval(refreshTickers, 3000); // refresh every 3s for high precision
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerLifecycleRefresh();
+      }
     };
-  }, []);
+
+    window.addEventListener('focus', triggerLifecycleRefresh);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', triggerLifecycleRefresh);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [handleRefreshAll]);
 
   // Fetch real candle history with automatic multi-provider failover
   useEffect(() => {
     let isCancelled = false;
 
-    async function loadCandles() {
+    async function loadCandles(forceRefresh = false) {
       const result = await fetchUnifiedCandles(
         activeAsset.symbol,
         timeframe,
         activeAsset.price,
         activeAsset.decimals,
-        feedSource
+        feedSource,
+        forceRefresh
       );
 
-      if (!isCancelled && result && result.candles.length > 0) {
+      if (!isCancelled && result) {
         setCandles(result.candles);
         setActiveProvider(result.provider);
 
-        const lastPrice = result.candles[result.candles.length - 1].close;
-        if (lastPrice && lastPrice > 0 && Math.abs(lastPrice - activeAsset.price) > 0.0001) {
-          setActiveAsset((prev) => ({
-            ...prev,
-            price: lastPrice,
-            high24h: Math.max(prev.high24h, lastPrice),
-            low24h: Math.min(prev.low24h, lastPrice),
-          }));
+        if (result.candles.length > 0) {
+          const lastPrice = result.candles[result.candles.length - 1].close;
+          if (lastPrice && lastPrice > 0 && Math.abs(lastPrice - activeAsset.price) > 0.0001) {
+            setActiveAsset((prev) => ({
+              ...prev,
+              price: lastPrice,
+              high24h: Math.max(prev.high24h, lastPrice),
+              low24h: Math.min(prev.low24h, lastPrice),
+            }));
+          }
         }
       }
     }
 
-    loadCandles();
+    loadCandles(true);
 
     const handleSyncEvent = () => {
-      if (!isCancelled) loadCandles();
+      if (!isCancelled) loadCandles(true);
     };
 
     window.addEventListener('api_keys_updated', handleSyncEvent);
     window.addEventListener('api_key_rate_limited', handleSyncEvent);
+    window.addEventListener('app_force_refresh', handleSyncEvent);
 
     return () => {
       isCancelled = true;
       window.removeEventListener('api_keys_updated', handleSyncEvent);
       window.removeEventListener('api_key_rate_limited', handleSyncEvent);
+      window.removeEventListener('app_force_refresh', handleSyncEvent);
     };
   }, [activeAsset.symbol, timeframe, feedSource]);
 
-  const handleLoadMoreHistory = () => {
-    setCandles((prevCandles) => {
-      if (prevCandles.length === 0) return prevCandles;
-      const oldest = prevCandles[0];
-      const older = generateOlderHistoricalCandles(oldest, timeframe, activeAsset.price, 300, activeAsset.decimals);
-      return [...older, ...prevCandles];
-    });
+  const handleLoadMoreHistory = async () => {
+    if (candles.length === 0) return;
+    const oldest = candles[0];
+    const older = await fetchOlderRealCandles(activeAsset.symbol, timeframe, oldest.time);
+    if (older.length > 0) {
+      setCandles((prevCandles) => {
+        const existingTimes = new Set(prevCandles.map((c) => c.time));
+        const uniqueOlder = older.filter((c) => !existingTimes.has(c.time));
+        return [...uniqueOlder, ...prevCandles];
+      });
+    }
   };
 
-  // Real-time Live Stream Engine (WebSocket for Crypto / Gold + Real-Time Market Poll for Stocks/Forex)
+  // Real-time Live Stream Engine (WebSocket for Binance-supported Crypto/Gold + Real-Time Market Poll for Stocks/Forex/Indices)
   useEffect(() => {
-    // Is symbol supported by Binance WebSocket?
-    const isCryptoOrGold = [
-      'BTC/USD',
-      'ETH/USD',
-      'SOL/USD',
-      'XRP/USD',
-      'DOGE/USD',
-      'BNB/USD',
-      'ADA/USD',
-      'AVAX/USD',
-      'LINK/USD',
-      'XAU/USD',
-    ].includes(activeAsset.symbol);
+    const isBinanceStreamable = Boolean(toBinancePair(activeAsset.symbol, activeAsset.category));
 
-    if (isCryptoOrGold) {
-      // Connect to sub-second Binance WebSocket Stream
+    if (isBinanceStreamable) {
       const unsubscribe = connectBinanceStream(activeAsset.symbol, timeframe, (liveCandle, livePrice) => {
         setCandles((prevCandles) => {
           if (prevCandles.length === 0) return [liveCandle];
           const lastIndex = prevCandles.length - 1;
           const lastCandle = prevCandles[lastIndex];
 
-          // If same candle interval, update current candle
           if (liveCandle.time === lastCandle.time) {
             const updated = [...prevCandles];
             updated[lastIndex] = {
@@ -1112,13 +1333,11 @@ export default function App() {
             };
             return updated;
           } else if (liveCandle.time > lastCandle.time) {
-            // New candle started
             return [...prevCandles.slice(1), liveCandle];
           }
           return prevCandles;
         });
 
-        // Update active asset live price
         setActiveAsset((prev) => ({
           ...prev,
           price: livePrice,
@@ -1142,10 +1361,9 @@ export default function App() {
 
       return () => unsubscribe();
     } else {
-      // Real-time market poll every 5s for Stocks, Forex, and Indices from live sources
       const timer = setInterval(async () => {
         try {
-          const res = await fetchUnifiedCandles(activeAsset.symbol, timeframe, activeAsset.price, activeAsset.decimals, feedSource);
+          const res = await fetchUnifiedCandles(activeAsset.symbol, timeframe, activeAsset.price, activeAsset.decimals, feedSource, true);
           if (res.candles && res.candles.length > 0) {
             const latestCandle = res.candles[res.candles.length - 1];
             const livePrice = latestCandle.close;
@@ -1184,13 +1402,13 @@ export default function App() {
             });
           }
         } catch {
-          // Keep current candles
+          // Keep current real candles
         }
       }, 5000);
 
       return () => clearInterval(timer);
     }
-  }, [activeAsset.symbol, activeAsset.decimals, timeframe, feedSource]);
+  }, [activeAsset.symbol, activeAsset.category, activeAsset.decimals, timeframe, feedSource]);
 
   const handleUpdateAssetPrice = (symbol: string, newPrice: number) => {
     setAssets((prevList) =>
@@ -1215,8 +1433,8 @@ export default function App() {
     }
   };
 
-  // Evaluate Decision Engine (Technicals + Geopolitics + Sentiment + Macro Calendar)
-  const decisionScore = evaluateMarketDecision(candles, activeAsset);
+  // Evaluate Decision Engine with live assets & live Forex Factory macro calendar
+  const decisionScore = evaluateMarketDecision(candles, activeAsset, assets, liveMacroEvents);
 
   const handleAddCustomAsset = (newAsset: Asset) => {
     let updatedAssets = assets;
@@ -1294,6 +1512,8 @@ export default function App() {
         shortcutSymbols={shortcutSymbols}
         onAddShortcutSymbol={handleAddShortcutSymbol}
         onRemoveShortcutSymbol={handleRemoveShortcutSymbol}
+        onRefreshAll={handleRefreshAll}
+        isRefreshingAll={isRefreshingAll}
       />
 
       {/* Main Container */}
@@ -1320,7 +1540,7 @@ export default function App() {
               candles={candles}
               utcOffsetHours={utcOffsetHours}
               onRefresh={() => {
-                window.dispatchEvent(new CustomEvent('account_connected_refresh'));
+                handleRefreshAll();
               }}
             />
 

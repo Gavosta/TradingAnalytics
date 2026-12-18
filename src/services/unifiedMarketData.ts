@@ -1,8 +1,8 @@
 import { Candle, Timeframe } from '../types';
-import { getApiKey, markKeyRateLimited } from '../utils/apiKeys';
-import { fetchBinanceCandles } from './realtimeMarket';
+import { getApiKey, isPublicFreeMarker, markKeyRateLimited } from '../utils/apiKeys';
+import { getApiUrl } from '../utils/apiConfig';
+import { fetchBinanceCandles, toBinancePair } from './realtimeMarket';
 import { fetchYahooFinanceCandles } from './yahooFinance';
-import { generateCandleHistory } from '../utils/marketData';
 
 export interface UnifiedCandleResult {
   candles: Candle[];
@@ -10,39 +10,78 @@ export interface UnifiedCandleResult {
   isFailover: boolean;
 }
 
+export interface LiveQuoteResult {
+  symbol: string;
+  price: number;
+  change24h: number;
+  change24hAmount: number;
+  high24h: number;
+  low24h: number;
+  volume24h: string;
+  marketTime?: number;
+  provider?: string;
+}
+
+const KRAKEN_PAIR_MAP: Record<string, string> = {
+  'BTC/USD': 'XXBTZUSD',
+  'ETH/USD': 'XETHZUSD',
+  'SOL/USD': 'SOLUSD',
+  'XRP/USD': 'XXRPZUSD',
+  'DOGE/USD': 'XDGUSD',
+  'ADA/USD': 'ADAUSD',
+  'AVAX/USD': 'AVAXUSD',
+  'LINK/USD': 'LINKUSD',
+  'DOT/USD': 'DOTUSD',
+  'XAU/USD': 'PAXGUSD',
+  'EUR/USD': 'ZEURZUSD',
+  'GBP/USD': 'ZGBPZUSD',
+  'USD/JPY': 'ZUSDZJPY',
+  'AUD/USD': 'AUDUSD',
+  'USD/CAD': 'ZUSDZCAD',
+};
+
+const KRAKEN_INTERVAL_MAP: Record<Timeframe, number> = {
+  '1m': 1,
+  '5m': 5,
+  '15m': 15,
+  '1h': 60,
+  '4h': 240,
+  '1D': 1440,
+};
+
 /**
- * Fetch candles from Finnhub if key is provided
+ * Fetch real historical candles from Kraken Public REST API (100% Free, Open, Keyless)
  */
-async function fetchFinnhubCandles(symbol: string, timeframe: Timeframe): Promise<Candle[] | null> {
-  const key = getApiKey('finnhubKey');
-  if (!key) return null;
+async function fetchKrakenPublicCandles(
+  symbol: string,
+  timeframe: Timeframe,
+  beforeUnixSec?: number
+): Promise<Candle[] | null> {
+  const pair = KRAKEN_PAIR_MAP[symbol];
+  if (!pair) return null;
 
+  const interval = KRAKEN_INTERVAL_MAP[timeframe] || 15;
   try {
-    let resolution = '15';
-    if (timeframe === '1m') resolution = '1';
-    if (timeframe === '5m') resolution = '5';
-    if (timeframe === '15m') resolution = '15';
-    if (timeframe === '1h') resolution = '60';
-    if (timeframe === '4h') resolution = '240';
-    if (timeframe === '1D') resolution = 'D';
-
-    const cleanSym = symbol.replace('/', '').toUpperCase();
-    const to = Math.floor(Date.now() / 1000);
-    const from = to - (timeframe === '1D' ? 365 * 86400 : 5 * 86400);
-
-    const url = `https://finnhub.io/api/v1/stock/candle?symbol=${cleanSym}&resolution=${resolution}&from=${from}&to=${to}&token=${key}`;
+    let url = `https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${interval}`;
+    if (beforeUnixSec && Number.isFinite(beforeUnixSec)) {
+      const lookbackSec = 300 * interval * 60;
+      url += `&since=${Math.max(0, Math.floor(beforeUnixSec) - lookbackSec)}`;
+    }
     const res = await fetch(url);
-    if (!res.ok) {
-      if (res.status === 429) markKeyRateLimited('finnhubKey', key);
-      return null;
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (json?.error?.length > 0 || !json?.result) return null;
+
+    const pairKey = Object.keys(json.result).find((k) => k !== 'last');
+    if (!pairKey || !Array.isArray(json.result[pairKey])) return null;
+
+    let rows = json.result[pairKey];
+    if (beforeUnixSec && Number.isFinite(beforeUnixSec)) {
+      rows = rows.filter((r: any) => Number(r[0]) < beforeUnixSec);
     }
 
-    const data = await res.json();
-    if (data.s !== 'ok' || !data.t || data.t.length === 0) return null;
-
-    const candles: Candle[] = [];
-    for (let i = 0; i < data.t.length; i++) {
-      const time = data.t[i];
+    const candles: Candle[] = rows.slice(-400).map((row: any) => {
+      const time = Number(row[0]);
       const dt = new Date(time * 1000);
       const dayMonth = dt.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
       const clock = dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -50,16 +89,16 @@ async function fetchFinnhubCandles(symbol: string, timeframe: Timeframe): Promis
         ? dt.toLocaleDateString('fr-FR', { month: 'short', day: 'numeric', year: 'numeric' })
         : `${dayMonth} ${clock}`;
 
-      candles.push({
+      return {
         time,
         timeStr,
-        open: Number(data.o[i]),
-        high: Number(data.h[i]),
-        low: Number(data.l[i]),
-        close: Number(data.c[i]),
-        volume: Number(data.v[i] || 1000),
-      });
-    }
+        open: parseFloat(row[1]),
+        high: parseFloat(row[2]),
+        low: parseFloat(row[3]),
+        close: parseFloat(row[4]),
+        volume: Math.round(parseFloat(row[6]) || 0),
+      };
+    });
 
     return candles.length > 0 ? candles : null;
   } catch {
@@ -68,11 +107,11 @@ async function fetchFinnhubCandles(symbol: string, timeframe: Timeframe): Promis
 }
 
 /**
- * Fetch candles from Twelve Data if key is provided
+ * Fetch candles from Twelve Data (supports official public 'demo' key by default)
  */
 async function fetchTwelveDataCandles(symbol: string, timeframe: Timeframe): Promise<Candle[] | null> {
-  const key = getApiKey('twelveDataKey');
-  if (!key) return null;
+  const key = getApiKey('twelveDataKey') || 'demo';
+  if (!key || isPublicFreeMarker(key)) return null;
 
   try {
     let interval = '15min';
@@ -86,13 +125,13 @@ async function fetchTwelveDataCandles(symbol: string, timeframe: Timeframe): Pro
     const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(symbol)}&interval=${interval}&outputsize=300&apikey=${key}`;
     const res = await fetch(url);
     if (!res.ok) {
-      if (res.status === 429) markKeyRateLimited('twelveDataKey', key);
+      if (res.status === 429 && key !== 'demo') markKeyRateLimited('twelveDataKey', key);
       return null;
     }
 
     const data = await res.json();
     if (data.status === 'error' || !data.values || data.values.length === 0) {
-      if (data.code === 429 || (data.message && data.message.includes('API limit'))) {
+      if ((data.code === 429 || (data.message && data.message.includes('API limit'))) && key !== 'demo') {
         markKeyRateLimited('twelveDataKey', key);
       }
       return null;
@@ -117,7 +156,7 @@ async function fetchTwelveDataCandles(symbol: string, timeframe: Timeframe): Pro
         high: parseFloat(v.high),
         low: parseFloat(v.low),
         close: parseFloat(v.close),
-        volume: parseInt(v.volume || '1000', 10),
+        volume: parseInt(v.volume || '0', 10),
       });
     }
 
@@ -127,124 +166,129 @@ async function fetchTwelveDataCandles(symbol: string, timeframe: Timeframe): Pro
   }
 }
 
-/**
- * Helper to ensure candle close prices are 100% synchronized with current live asset price
- */
-function syncCandlesWithPrice(candles: Candle[], targetPrice?: number, decimals = 2): Candle[] {
-  if (!candles || candles.length === 0 || !targetPrice || targetPrice <= 0) {
-    return candles;
-  }
-
-  const lastCandle = candles[candles.length - 1];
-  const lastClose = lastCandle.close;
-
-  if (!lastClose || lastClose <= 0) return candles;
-
-  // If there's a difference between historical last close and current live price
-  if (Math.abs(lastClose - targetPrice) > 0.00001) {
-    const ratio = targetPrice / lastClose;
-
-    // Scale previous candles proportionally if ratio is reasonable to keep smooth continuous price curve
-    const shouldScaleAll = ratio > 0.2 && ratio < 5.0;
-
-    const synchronized = candles.map((c, idx) => {
-      if (idx === candles.length - 1) {
-        const close = Number(targetPrice.toFixed(decimals));
-        const open = shouldScaleAll ? Number((c.open * ratio).toFixed(decimals)) : c.open;
-        const high = Math.max(open, close, shouldScaleAll ? Number((c.high * ratio).toFixed(decimals)) : c.high);
-        const low = Math.min(open, close, shouldScaleAll ? Number((c.low * ratio).toFixed(decimals)) : c.low);
-        return {
-          ...c,
-          open,
-          high,
-          low,
-          close,
-        };
-      }
-
-      if (shouldScaleAll) {
-        return {
-          ...c,
-          open: Number((c.open * ratio).toFixed(decimals)),
-          high: Number((c.high * ratio).toFixed(decimals)),
-          low: Number((c.low * ratio).toFixed(decimals)),
-          close: Number((c.close * ratio).toFixed(decimals)),
-        };
-      }
-      return c;
-    });
-
-    return synchronized;
-  }
-
-  return candles;
-}
-
 export type FeedSourceType = 'tradingview' | 'binance' | 'multiexchange';
 
 /**
- * Main Unified Candle Fetcher - Direct Real-Time Market Data Engine
- * Fetches real market candles from Binance, Yahoo Finance, Finnhub, and TwelveData.
+ * Main Unified Candle Fetcher - 100% Real-Time Market Data (Zero synthetic/generic candles)
  */
 export async function fetchUnifiedCandles(
   symbol: string,
   timeframe: Timeframe = '15m',
-  currentPrice?: number,
-  decimals = 2,
-  feedSource: FeedSourceType = 'multiexchange'
+  _unusedCurrentPrice?: number,
+  _unusedDecimals = 2,
+  feedSource: FeedSourceType = 'multiexchange',
+  forceRefresh = false
 ): Promise<UnifiedCandleResult> {
-  const isCrypto = symbol.includes('BTC') || symbol.includes('ETH') || symbol.includes('SOL') || symbol.includes('XRP') || symbol.includes('DOGE') || symbol.includes('BNB') || symbol.includes('ADA') || symbol.includes('AVAX') || symbol.includes('LINK');
+  const isBinanceSupported = Boolean(toBinancePair(symbol));
 
-  // 1. Try Binance for Crypto / Commodities
-  if (feedSource === 'binance' || (isCrypto && feedSource === 'multiexchange')) {
-    const binanceCandles = await fetchBinanceCandles(symbol, timeframe);
+  // 1. Try Binance Public API (100% free, open, real-time, no key required)
+  if (isBinanceSupported && (feedSource === 'binance' || feedSource === 'multiexchange' || feedSource === 'tradingview')) {
+    const binanceCandles = await fetchBinanceCandles(symbol, timeframe, 500);
     if (binanceCandles && binanceCandles.length > 0) {
       return {
-        candles: syncCandlesWithPrice(binanceCandles, currentPrice, decimals),
-        provider: 'Binance Flux Direct (Temps Réel)',
+        candles: binanceCandles,
+        provider: 'Binance Public API (Temps Réel)',
         isFailover: false,
       };
     }
   }
 
-  // 2. Try Yahoo Finance Real-time Chart API
-  const yahooCandles = await fetchYahooFinanceCandles(symbol, timeframe);
+  // 2. Try Yahoo Finance Public Chart API (keyless via /api/public-candles + direct fallback)
+  const yahooCandles = await fetchYahooFinanceCandles(symbol, timeframe, undefined, forceRefresh);
   if (yahooCandles && yahooCandles.length > 0) {
     return {
-      candles: syncCandlesWithPrice(yahooCandles, currentPrice, decimals),
-      provider: 'Yahoo Finance Exchange Flux Direct',
+      candles: yahooCandles,
+      provider: 'Yahoo Finance Public API (Temps Réel)',
       isFailover: false,
     };
   }
 
-  // 3. Try TwelveData if API key configured
+  // 3. Try Kraken Public API (100% free, open, keyless)
+  const krakenCandles = await fetchKrakenPublicCandles(symbol, timeframe);
+  if (krakenCandles && krakenCandles.length > 0) {
+    return {
+      candles: krakenCandles,
+      provider: 'Kraken Public API (Temps Réel)',
+      isFailover: false,
+    };
+  }
+
+  // 4. Try TwelveData public 'demo' API
   const twelveCandles = await fetchTwelveDataCandles(symbol, timeframe);
   if (twelveCandles && twelveCandles.length > 0) {
     return {
-      candles: syncCandlesWithPrice(twelveCandles, currentPrice, decimals),
-      provider: 'TwelveData Flux Direct',
+      candles: twelveCandles,
+      provider: 'TwelveData Public Stream (Demo)',
       isFailover: false,
     };
   }
-
-  // 4. Try Finnhub
-  const finnhubCandles = await fetchFinnhubCandles(symbol, timeframe);
-  if (finnhubCandles && finnhubCandles.length > 0) {
-    return {
-      candles: syncCandlesWithPrice(finnhubCandles, currentPrice, decimals),
-      provider: 'Finnhub Institutional Flux Direct',
-      isFailover: false,
-    };
-  }
-
-  // Fallback: Generate clean historical base data scaled to live market price if offline
-  const basePrice = currentPrice || 100;
-  const fallback = generateCandleHistory(basePrice, timeframe, 1000, decimals);
-  const synchronized = syncCandlesWithPrice(fallback, currentPrice, decimals);
 
   return {
-    candles: synchronized,
-    provider: 'Flux Marché Direct Agrégé (Temps Réel Sync)',
+    candles: [],
+    provider: 'Flux temps réel indisponible',
     isFailover: true,
   };
+}
+
+/**
+ * Fetch authentic older historical candles prior to beforeUnixSec (no synthetic history)
+ */
+export async function fetchOlderRealCandles(
+  symbol: string,
+  timeframe: Timeframe,
+  beforeUnixSec: number
+): Promise<Candle[]> {
+  if (!beforeUnixSec || !Number.isFinite(beforeUnixSec)) return [];
+
+  if (toBinancePair(symbol)) {
+    const olderBinance = await fetchBinanceCandles(symbol, timeframe, 500, beforeUnixSec);
+    if (olderBinance && olderBinance.length > 0) {
+      return olderBinance;
+    }
+  }
+
+  const olderYahoo = await fetchYahooFinanceCandles(symbol, timeframe, beforeUnixSec);
+  if (olderYahoo && olderYahoo.length > 0) {
+    return olderYahoo;
+  }
+
+  const olderKraken = await fetchKrakenPublicCandles(symbol, timeframe, beforeUnixSec);
+  if (olderKraken && olderKraken.length > 0) {
+    return olderKraken;
+  }
+
+  return [];
+}
+
+/**
+ * Batch fetch real-time market quotes from open public Yahoo Finance proxy
+ */
+export async function fetchPublicQuotes(
+  symbols: string[],
+  forceRefresh = false
+): Promise<Record<string, LiveQuoteResult>> {
+  if (!symbols || symbols.length === 0) return {};
+  try {
+    const chunkSize = 35;
+    const merged: Record<string, LiveQuoteResult> = {};
+    for (let i = 0; i < symbols.length; i += chunkSize) {
+      const slice = symbols.slice(i, i + chunkSize);
+      const url = getApiUrl(
+        `/api/public-quotes?symbols=${encodeURIComponent(slice.join(','))}${forceRefresh ? '&refresh=1' : ''}`
+      );
+      const res = await fetch(url, {
+        cache: 'no-store',
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(8000) : undefined,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.quotes && typeof json.quotes === 'object') {
+          Object.assign(merged, json.quotes);
+        }
+      }
+    }
+    return merged;
+  } catch {
+    return {};
+  }
 }

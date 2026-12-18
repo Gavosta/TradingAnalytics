@@ -19,15 +19,16 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Asset } from '../types';
-import { TIMEZONE_OPTIONS, formatWithTimezone } from '../utils/timezone';
+import { TIMEZONE_OPTIONS, formatWithTimezone, getNowPartsInOffset } from '../utils/timezone';
 import { fetchForexFactoryEvents } from '../services/forexFactoryService';
 import { useLanguage } from '../context/LanguageContext';
 
 export interface MacroEvent {
   id: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (UTC)
   dateDisplay: string; // e.g. "Jeu 30 Juil"
-  time: string; // e.g. "14:30"
+  time: string; // e.g. "14:30" (UTC)
+  timestampMs?: number;
   country: string; // e.g. "🇺🇸 US"
   currency: string; // "USD", "EUR", "GBP", "JPY", "CNY", "CAD"
   event: string;
@@ -47,49 +48,29 @@ export interface MacroEvent {
   };
 }
 
-// Helpers for precise date calculations across months
-function getNthWeekday(year: number, month: number, dayOfWeek: number, n: number): Date {
-  const d = new Date(year, month, 1);
-  let count = 0;
-  while (d.getMonth() === month) {
-    if (d.getDay() === dayOfWeek) {
-      count++;
-      if (count === n) return d;
-    }
-    d.setDate(d.getDate() + 1);
-  }
-  return new Date(year, month, 1);
-}
-
-function getLastWeekday(year: number, month: number, dayOfWeek: number): Date {
-  const d = new Date(year, month + 1, 0);
-  while (d.getDay() !== dayOfWeek) {
-    d.setDate(d.getDate() - 1);
-  }
-  return d;
-}
-
 // Translates a MacroEvent object according to chosen language ('fr' or 'en')
 function translateMacroEvent(evt: MacroEvent, language: string): MacroEvent {
   if (language === 'fr') return evt;
 
   let eventName = evt.event;
-  if (eventName.includes("ISM Manufacturier")) eventName = "US ISM Manufacturing Index";
-  else if (eventName.includes("Rapport JOLTS")) eventName = "JOLTS Job Openings Report";
-  else if (eventName.includes("Rapport ADP")) eventName = "ADP Private Employment Report";
-  else if (eventName.includes("Rapport Officiel Emploi NFP") || eventName.includes("NFP")) eventName = "Official NFP Employment & Unemployment Rate Report";
-  else if (eventName.includes("Banque du Canada")) eventName = "Bank of Canada Rate Decision";
-  else if (eventName.includes("Banque d'Australie") || eventName.includes("Banque d’Australie")) eventName = "Reserve Bank of Australia (RBA) Rate Decision";
-  else if (eventName.includes("Indice des Prix à la Consommation") || eventName.includes("IPC")) eventName = "Consumer Price Index (CPI MoM/YoY)";
-  else if (eventName.includes("BCE")) eventName = "ECB Rate Decision & Press Conference";
-  else if (eventName.includes("Ventes au Détail")) eventName = "US Retail Sales (MoM)";
-  else if (eventName.includes("Zone Euro")) eventName = "Eurozone Flash CPI Inflation (YoY)";
-  else if (eventName.includes("Banque du Japon") || eventName.includes("BOJ")) eventName = "Bank of Japan (BOJ) Rate Decision";
-  else if (eventName.includes("FOMC") || eventName.includes("Réserve Fédérale")) eventName = "FOMC Rate Decision & Fed Press Conference";
-  else if (eventName.includes("IFO")) eventName = "Germany IFO Business Climate";
-  else if (eventName.includes("PIB")) eventName = "US Advance GDP Growth (Q/Q)";
-  else if (eventName.includes("PCE")) eventName = "Core PCE Price Index (MoM/YoY)";
-  else if (eventName.includes("Chômage") || eventName.includes("chômage")) eventName = "Weekly Unemployment Claims";
+  if (!evt.id.startsWith('ff-live-')) {
+    if (eventName.includes("ISM Manufacturier")) eventName = "US ISM Manufacturing Index";
+    else if (eventName.includes("Rapport JOLTS")) eventName = "JOLTS Job Openings Report";
+    else if (eventName.includes("Rapport ADP")) eventName = "ADP Private Employment Report";
+    else if (eventName.includes("Rapport Officiel Emploi NFP") || eventName.includes("NFP")) eventName = "Official NFP Employment & Unemployment Rate Report";
+    else if (eventName.includes("Banque du Canada")) eventName = "Bank of Canada Rate Decision";
+    else if (eventName.includes("Banque d'Australie") || eventName.includes("Banque d’Australie")) eventName = "Reserve Bank of Australia (RBA) Rate Decision";
+    else if (eventName.includes("Indice des Prix à la Consommation") || eventName.includes("IPC")) eventName = "Consumer Price Index (CPI MoM/YoY)";
+    else if (eventName.includes("BCE")) eventName = "ECB Rate Decision & Press Conference";
+    else if (eventName.includes("Ventes au Détail")) eventName = "US Retail Sales (MoM)";
+    else if (eventName.includes("Zone Euro")) eventName = "Eurozone Flash CPI Inflation (YoY)";
+    else if (eventName.includes("Banque du Japon") || eventName.includes("BOJ")) eventName = "Bank of Japan (BOJ) Rate Decision";
+    else if (eventName.includes("FOMC") || eventName.includes("Réserve Fédérale")) eventName = "FOMC Rate Decision & Fed Press Conference";
+    else if (eventName.includes("IFO")) eventName = "Germany IFO Business Climate";
+    else if (eventName.includes("PIB")) eventName = "US Advance GDP Growth (Q/Q)";
+    else if (eventName.includes("PCE")) eventName = "Core PCE Price Index (MoM/YoY)";
+    else if (eventName.includes("Chômage") || eventName.includes("chômage")) eventName = "Weekly Unemployment Claims";
+  }
 
   let category = evt.category;
   if ((category as string) === 'Commerce / Indice') category = 'Trade / Index' as any;
@@ -192,1402 +173,6 @@ function translateMacroEvent(evt: MacroEvent, language: string): MacroEvent {
   };
 }
 
-// Comprehensive macroeconomic events generator for any given month & year
-function generateEventsForMonth(year: number, month: number, today: Date, language: string = 'fr'): MacroEvent[] {
-  const toIso = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
-  const toDisplay = (d: Date) => {
-    const isToday =
-      d.getFullYear() === today.getFullYear() &&
-      d.getMonth() === today.getMonth() &&
-      d.getDate() === today.getDate();
-    const str = d.toLocaleDateString(language === 'fr' ? 'fr-FR' : 'en-US', { weekday: 'short', day: '2-digit', month: 'short' });
-    return isToday ? `${str} (${language === 'fr' ? "Aujourd'hui" : "Today"})` : str;
-  };
-
-  const events: MacroEvent[] = [];
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-  for (let day = 1; day <= daysInMonth; day++) {
-    const date = new Date(year, month, day);
-    const dayOfWeek = date.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
-    const isoDate = toIso(date);
-    const displayDate = toDisplay(date);
-    const isPastOrToday = date <= today;
-
-    // Skip weekends
-    if (dayOfWeek === 0 || dayOfWeek === 6) continue;
-
-    // --- LUNDI (Monday = 1) ---
-    if (dayOfWeek === 1) {
-      events.push({
-        id: `m-evt-${isoDate}-nzd-trade`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '00:45',
-        country: '🇳🇿 NZ',
-        currency: 'NZD',
-        event: 'Balance Commerciale Mensuelle Nouvelle-Zélande (Trade Balance)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '85M',
-        actual: isPastOrToday ? '92M' : '-',
-        previous: '78M',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Différence de valeur entre les biens importés et exportés en Nouvelle-Zélande.',
-        tradingImpact: {
-          crypto: 'Impact neutre.',
-          forex: 'Mouvement modéré sur NZD/USD et AUD/NZD.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-jpy-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '01:30',
-        country: '🇯🇵 JP',
-        currency: 'JPY',
-        event: 'Flash PMI Manufacturier Japon (au Jibun Bank)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '49.5',
-        actual: isPastOrToday ? '49.8' : '-',
-        previous: '49.2',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Indice préliminaire des directeurs d\'achats industriels au Japon.',
-        tradingImpact: {
-          crypto: 'Indicateur de reprise industrielle en Asie.',
-          forex: 'Volatilité sur USD/JPY.',
-          gold: 'Neutre.',
-          stocks: 'Impact sur le Nikkei 225.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '08:30',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Flash Indice PMI Manufacturier Allemagne (German Flash Manufacturing PMI)',
-        category: 'Commerce / Indice',
-        impact: 'FORT',
-        forecast: '43.2',
-        actual: isPastOrToday ? '43.5' : '-',
-        previous: '42.6',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Baromètre d\'activité industrielle allemande en temps réel sur Forex Factory.',
-        tradingImpact: {
-          crypto: 'Impact modéré sur l\'appétit pour le risque européen.',
-          forex: 'Mouvement direct sur EUR/USD et EUR/GBP.',
-          gold: 'Neutre.',
-          stocks: 'Fort impact sur le DAX 40.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-serv-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '09:00',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Flash Indice PMI des Services Zone Euro',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '51.8',
-        actual: isPastOrToday ? '52.1' : '-',
-        previous: '51.4',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Mesure de l\'activité dans le secteur tertiaire de la Zone Euro.',
-        tradingImpact: {
-          crypto: 'Soutient la confiance économique.',
-          forex: 'Renforce les paires EUR.',
-          gold: 'Neutre.',
-          stocks: 'Positif pour les indices européens.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-gbp-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '09:30',
-        country: '🇬🇧 UK',
-        currency: 'GBP',
-        event: 'Flash Indice PMI des Services Royaume-Uni',
-        category: 'Commerce / Indice',
-        impact: 'FORT',
-        forecast: '52.5',
-        actual: isPastOrToday ? '52.9' : '-',
-        previous: '52.1',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Indice précurseur majeur de l\'économie britannique axée sur les services.',
-        tradingImpact: {
-          crypto: 'Effet de contagion européen.',
-          forex: 'Très forte réaction sur GBP/USD et EUR/GBP.',
-          gold: 'Léger reflux.',
-          stocks: 'Impacte le FTSE 100.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-cfnai`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice d\'Activité Nationale Chicago Fed (CFNAI)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '0.05',
-        actual: isPastOrToday ? '0.08' : '-',
-        previous: '0.02',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Moyenne pondérée de 85 indicateurs mensuels d\'activité économique US.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Micro-ajustement sur le Dollar Index.',
-          gold: 'Neutre.',
-          stocks: 'Observation par les quants institutionnels.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-auction-1pm`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '13:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Émission d\'Obligations du Trésor US à 2 Ans (2-y Note Auction)',
-        category: 'Taux Directeurs',
-        impact: 'MOYEN',
-        forecast: '3.92%',
-        actual: isPastOrToday ? '3.88%' : '-',
-        previous: '3.95%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Adjudication officielle des bons du Trésor américain à 2 ans à 13h00 (1:00 PM) sur Forex Factory. Indicateur direct du coût de l\'emprunt d\'État et des anticipations de taux de la Fed.',
-        tradingImpact: {
-          crypto: 'Un rendement obligataire en baisse stimule l\'afflux de liquidités vers Bitcoin et Ethereum.',
-          forex: 'Volatilité sur les rendements à 2 ans et impact direct sur le Dollar américain (DXY).',
-          gold: 'Sensibilité élevée aux rendements réels des bons du Trésor US.',
-          stocks: 'Impacte les valorisations des entreprises du secteur tech (Nasdaq 100).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '13:45',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Flash PMI Manufacturier S&P Global',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '49.8',
-        actual: isPastOrToday ? '50.1' : '-',
-        previous: '49.6',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Estimation avancée de l\'activité manufacturière américaine.',
-        tradingImpact: {
-          crypto: 'Soutient le sentiment haussier si > 50.',
-          forex: 'Soutient le Dollar US.',
-          gold: 'Léger reflux de l\'Or si le dollar grimpe.',
-          stocks: 'Positif pour le S&P 500.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-serv-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '13:45',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Flash PMI des Services S&P Global',
-        category: 'Commerce / Indice',
-        impact: 'FORT',
-        forecast: '55.2',
-        actual: isPastOrToday ? '55.7' : '-',
-        previous: '55.0',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Baromètre clé du secteur des services représentant la majeure partie du PIB américain.',
-        tradingImpact: {
-          crypto: 'Booste l\'appétit pour le risque si l\'activité est robuste.',
-          forex: 'Volatilité immédiate sur USD.',
-          gold: 'Fluctuations modérées.',
-          stocks: 'Fort impact sur les indices S&P 500 et Nasdaq.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-dallas`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice Manufacturier de la Fed de Dallas',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '-12.5',
-        actual: isPastOrToday ? '-10.8' : '-',
-        previous: '-14.2',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Enquête auprès des usines du Texas sur les conditions d\'activité économique.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Impact sectoriel sur l\'industrie texane.',
-        },
-      });
-    }
-
-    // --- MARDI (Tuesday = 2) ---
-    if (dayOfWeek === 2) {
-      events.push({
-        id: `m-evt-${isoDate}-jpy-cspi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '00:50',
-        country: '🇯🇵 JP',
-        currency: 'JPY',
-        event: 'Indice des Prix des Services aux Entreprises Japon (CSPI y/y)',
-        category: 'Inflation',
-        impact: 'FAIBLE',
-        forecast: '2.7%',
-        actual: isPastOrToday ? '2.8%' : '-',
-        previous: '2.6%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Mesure de l\'inflation des services payés par les entreprises au Japon.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Léger impact sur le Yen.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-aud-rba`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '04:30',
-        country: '🇦🇺 AU',
-        currency: 'AUD',
-        event: 'Décision de Taux de la RBA & Déclaration de Politique Monétaire',
-        category: 'Taux Directeurs',
-        impact: 'FORT',
-        forecast: '4.35%',
-        actual: isPastOrToday ? '4.35%' : '-',
-        previous: '4.35%',
-        bias: 'NEUTRE',
-        period: 'month',
-        description: 'Taux directeur officiel de la Reserve Bank of Australia.',
-        tradingImpact: {
-          crypto: 'Indicateur de la liquidité en Asie-Pacifique.',
-          forex: 'Volatilité extrême sur AUD/USD, AUD/NZD, AUD/JPY.',
-          gold: 'Forte corrélation avec les paires australiennes.',
-          stocks: 'Impacte l\'ASX 200.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-gdp`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '07:00',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'PIB Final Allemagne (German Final GDP q/q)',
-        category: 'Croissance / PIB',
-        impact: 'FAIBLE',
-        forecast: '0.1%',
-        actual: isPastOrToday ? '0.1%' : '-',
-        previous: '0.2%',
-        bias: 'NEUTRE',
-        period: 'month',
-        description: 'Publication finale de la croissance économique allemande.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Faible volatilité sur l\'Euro.',
-          gold: 'Neutre.',
-          stocks: 'Légère influence sur le DAX.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-speech`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '09:00',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Discours Officiel de la Banque Centrale Européenne (BCE)',
-        category: 'Taux Directeurs',
-        impact: 'MOYEN',
-        forecast: '-',
-        actual: '-',
-        previous: '-',
-        bias: 'NEUTRE',
-        period: 'month',
-        description: 'Intervention publique d\'un membre du directoire de la BCE sur la trajectoire des taux.',
-        tradingImpact: {
-          crypto: 'Surveillance des déclarations sur l\'inflation.',
-          forex: 'Micro-impulsions sur EUR/USD.',
-          gold: 'Neutre.',
-          stocks: 'Sensibilité des banques européennes.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-hpi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '13:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice des Prix Immobiliers S&P/Case-Shiller (20-City HPI y/y)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '6.5%',
-        actual: isPastOrToday ? '6.8%' : '-',
-        previous: '6.4%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Variation annuelle des prix de l\'immobilier résidentiel dans les 20 plus grandes métropoles US.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Impact sur le secteur immobilier (IYR).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-cb`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Confiance des Consommateurs CB (CB Consumer Confidence)',
-        category: 'Commerce / Indice',
-        impact: 'FORT',
-        forecast: '101.5',
-        actual: isPastOrToday ? '103.2' : '-',
-        previous: '100.3',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Enquête auprès de 5 000 ménages américains sur la santé économique et l\'emploi.',
-        tradingImpact: {
-          crypto: 'Stimule l\'optimisme et les achats spot sur BTC.',
-          forex: 'Appréciation du Dollar américain (USDX).',
-          gold: 'Consolidation sur les supports de l\'Or.',
-          stocks: 'Propulse le Nasdaq 100 et le Dow Jones.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-jolts`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Rapport JOLTS - Offres d\'Emploi (Job Openings)',
-        category: 'Emploi',
-        impact: 'FORT',
-        forecast: '8.10M',
-        actual: isPastOrToday ? '8.18M' : '-',
-        previous: '8.14M',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Rapport officiel sur les créations d\'emplois non pourvues aux États-Unis.',
-        tradingImpact: {
-          crypto: 'Stabilité du sentiment si les créations restent solides.',
-          forex: 'Sursaut du Dollar US.',
-          gold: 'Fluctuations modérées.',
-          stocks: 'Confirme la résilience de l\'économie US.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-richmond`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice Manufacturier de la Fed de Richmond',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '-15',
-        actual: isPastOrToday ? '-12' : '-',
-        previous: '-17',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Évaluation des conditions manufacturières dans le 5ème district fédéral américain.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-auction-5y`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '17:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Émission d\'Obligations du Trésor US à 5 Ans (5-y Note Auction)',
-        category: 'Taux Directeurs',
-        impact: 'MOYEN',
-        forecast: '3.85%',
-        actual: isPastOrToday ? '3.82%' : '-',
-        previous: '3.89%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Adjudication mensuelle des bons du Trésor américain à 5 ans.',
-        tradingImpact: {
-          crypto: 'Impact sur la liquidité obligataire.',
-          forex: 'Mouvements sur les rendements à 5 ans et le Dollar US.',
-          gold: 'Sensibilité aux taux réels.',
-          stocks: 'Impact sur les obligations d\'entreprises.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-api-oil`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '20:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Variation Hebdomadaire des Stocks de Pétrole API (API Crude Stock)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '-1.5M',
-        actual: isPastOrToday ? '-1.8M' : '-',
-        previous: '+0.8M',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Rapport hebdomadaire de l\'American Petroleum Institute sur les stocks de pétrole.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Précurseur pour le Dollar Canadien (CAD).',
-          gold: 'Neutre.',
-          stocks: 'Influence les contrats à terme sur le pétrole WTI.',
-        },
-      });
-    }
-
-    // --- MERCREDI (Wednesday = 3) ---
-    if (dayOfWeek === 3) {
-      events.push({
-        id: `m-evt-${isoDate}-aud-cpi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '01:30',
-        country: '🇦🇺 AU',
-        currency: 'AUD',
-        event: 'Indicateur Mensuel d\'Inflation IPC Australie (Monthly CPI y/y)',
-        category: 'Inflation',
-        impact: 'FORT',
-        forecast: '3.4%',
-        actual: isPastOrToday ? '3.5%' : '-',
-        previous: '3.6%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Mesure clé de l\'inflation mensuelle des prix à la consommation en Australie.',
-        tradingImpact: {
-          crypto: 'Liquidité asiatique.',
-          forex: 'Très forte réaction sur AUD/USD.',
-          gold: 'Mouvements sur l\'Or en AUD.',
-          stocks: 'Impact sur l\'ASX 200.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-chf-ubs`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '06:00',
-        country: '🇨🇭 CH',
-        currency: 'CHF',
-        event: 'Indicateur Économique UBS Suisse (UBS Economic Indicator)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '1.25',
-        actual: isPastOrToday ? '1.28' : '-',
-        previous: '1.20',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Évaluation de la consommation privée et de l\'activité économique en Suisse.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Léger impact sur USD/CHF et EUR/CHF.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-gbp-cpi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '06:00',
-        country: '🇬🇧 UK',
-        currency: 'GBP',
-        event: 'Inflation IPC Royaume-Uni (CPI YoY & MoM)',
-        category: 'Inflation',
-        impact: 'FORT',
-        forecast: '2.2%',
-        actual: isPastOrToday ? '2.2%' : '-',
-        previous: '2.0%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Indicateur principal d\'inflation au Royaume-Uni pour la Banque d\'Angleterre.',
-        tradingImpact: {
-          crypto: 'Impact global sur la politique monétaire européenne.',
-          forex: 'Impulsion majeure sur GBP/USD et EUR/GBP.',
-          gold: 'Mouvements sur l\'Or libellé en Livre Sterling.',
-          stocks: 'Volatilité sur le FTSE 100.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-m3`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '08:00',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Masse Monétaire M3 Zone Euro (M3 Money Supply y/y)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '2.8%',
-        actual: isPastOrToday ? '3.0%' : '-',
-        previous: '2.5%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Mesure de la masse monétaire totale en circulation dans la Zone Euro.',
-        tradingImpact: {
-          crypto: 'Baromètre de liquidité globale en devises fiduciaires.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-mba`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '11:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Demandes Hebdomadaires de Prêts Hypothécaires MBA (MBA Mortgage Applications)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '1.2%',
-        actual: isPastOrToday ? '1.5%' : '-',
-        previous: '-0.8%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Variation hebdomadaire des demandes de crédits immobiliers aux USA.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Sensibilité des banques régionales.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-adp`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:15',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Rapport ADP Emploi Privé (Non-Farm Employment Change)',
-        category: 'Emploi',
-        impact: 'MOYEN',
-        forecast: '155K',
-        actual: isPastOrToday ? '164K' : '-',
-        previous: '143K',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Estimation précurseur des créations d\'emplois dans le secteur privé américain.',
-        tradingImpact: {
-          crypto: 'Sert de pré-catalyseur pour le marché crypto avant le NFP.',
-          forex: 'Rebond intraday sur le Dollar US.',
-          gold: 'Volatilité rapide.',
-          stocks: 'Impact sur les futures S&P 500.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-trade-bal`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Balance Commerciale des Biens US (Advance Goods Trade Balance)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '-95.5B',
-        actual: isPastOrToday ? '-94.8B' : '-',
-        previous: '-96.2B',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Estimation du déficit commercial sur les marchandises aux États-Unis.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Composante calculée du PIB américain.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-pending-homes`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Promesses de Ventes Immobilières (Pending Home Sales m/m)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '0.8%',
-        actual: isPastOrToday ? '1.1%' : '-',
-        previous: '-2.1%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Contrats signés pour l\'achat de logements existants mais non encore finalisés.',
-        tradingImpact: {
-          crypto: 'Indicateur avancé de liquidité immobilière.',
-          forex: 'Impact modéré sur l\'USD.',
-          gold: 'Neutre.',
-          stocks: 'Soutient les valeurs de construction de logements (XHB).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-oil`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Stocks Hebdomadaires de Pétrole Brut (EIA Crude Oil Inventories)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '-1.8M',
-        actual: isPastOrToday ? '-2.1M' : '-',
-        previous: '-1.2M',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Variation hebdomadaire des stocks commerciaux de pétrole brut aux USA.',
-        tradingImpact: {
-          crypto: 'Effet indirect via le sentiment macro et l\'énergie.',
-          forex: 'Forte réaction sur USD/CAD et devises pétrolières.',
-          gold: 'Corrélation avec les matières premières.',
-          stocks: 'Directement déterminant pour le secteur de l\'énergie (XLE).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-auction-7y`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '17:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Émission d\'Obligations du Trésor US à 7 Ans (7-y Note Auction)',
-        category: 'Taux Directeurs',
-        impact: 'MOYEN',
-        forecast: '3.90%',
-        actual: isPastOrToday ? '3.86%' : '-',
-        previous: '3.94%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Adjudication mensuelle des obligations souveraines américaines à maturité 7 ans.',
-        tradingImpact: {
-          crypto: 'Détend le rendement obligataire mondial si la demande est forte.',
-          forex: 'Ajustement de fin de journée sur l\'USD.',
-          gold: 'Soutient l\'Or si le rendement baisse.',
-          stocks: 'Positif pour le Nasdaq.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-fomc`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '18:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Décision de Taux de la Fed (FOMC Rate Statement) & Conférence Jerome Powell',
-        category: 'Taux Directeurs',
-        impact: 'FORT',
-        forecast: '5.25%',
-        actual: isPastOrToday ? '5.25%' : '-',
-        previous: '5.50%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'L\'événement économique le plus influent au monde sur Forex Factory.',
-        tradingImpact: {
-          crypto: 'Rallyes massifs et volatilité extrême sur Bitcoin, Ethereum et Solana.',
-          forex: 'Mouvements violents sur toutes les paires en Dollar (EUR/USD, GBP/USD, USD/JPY).',
-          gold: 'Envolée ou correction de $40 à $80/oz sur l\'Or (XAU/USD).',
-          stocks: 'Définit la trajectoire trimestrielle du S&P 500 et du Nasdaq.',
-        },
-      });
-    }
-
-    // --- JEUDI (Thursday = 4) ---
-    if (dayOfWeek === 4) {
-      events.push({
-        id: `m-evt-${isoDate}-jpy-retail`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '00:50',
-        country: '🇯🇵 JP',
-        currency: 'JPY',
-        event: 'Ventes au Détail & Production Industrielle Japon (Retail Sales y/y)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '2.5%',
-        actual: isPastOrToday ? '2.7%' : '-',
-        previous: '2.4%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Mesure de la consommation domestique et du rythme de production au Japon.',
-        tradingImpact: {
-          crypto: 'Liquidité en session asiatique.',
-          forex: 'Mouvement sur les paires JPY (USD/JPY, EUR/JPY).',
-          gold: 'Neutre.',
-          stocks: 'Volatilité sur le Nikkei.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-chf-snb`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '07:30',
-        country: '🇨🇭 CH',
-        currency: 'CHF',
-        event: 'Décision de Taux de la Banque Nationale Suisse (SNB Rate Decision)',
-        category: 'Taux Directeurs',
-        impact: 'FORT',
-        forecast: '1.25%',
-        actual: isPastOrToday ? '1.25%' : '-',
-        previous: '1.25%',
-        bias: 'NEUTRE',
-        period: 'month',
-        description: 'Fixation du taux d\'intérêt de référence par la BNS.',
-        tradingImpact: {
-          crypto: 'Impact sur la monnaie refuge européenne.',
-          forex: 'Mouvements violents sur USD/CHF, EUR/CHF, GBP/CHF.',
-          gold: 'Corrélation étroite avec les flux refuges en Suisse.',
-          stocks: 'Impact sur le SMI (Swiss Market Index).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-ecb`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:15',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Décision de Taux de la BCE & Conférence de Christine Lagarde',
-        category: 'Taux Directeurs',
-        impact: 'FORT',
-        forecast: '3.75%',
-        actual: isPastOrToday ? '3.75%' : '-',
-        previous: '4.00%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Annonce des taux d\'intérêt de la Banque Centrale Européenne.',
-        tradingImpact: {
-          crypto: 'Oriente l\'appétit pour le risque européen.',
-          forex: 'Impulsion majeure sur EUR/USD et EUR/GBP.',
-          gold: 'Soutient les devises européennes.',
-          stocks: 'Détermine la tendance du DAX 40 et CAC 40.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-claims`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Inscriptions Hebdomadaires au Chômage (Initial Jobless Claims)',
-        category: 'Emploi',
-        impact: 'FORT',
-        forecast: '228K',
-        actual: isPastOrToday ? '224K' : '-',
-        previous: '233K',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Publication hebdomadaire incontournable du jeudi mesurant les nouvelles demandes d\'allocations chômage aux USA.',
-        tradingImpact: {
-          crypto: 'Si les demandes baissent, le marché valide la résilience économique et propulse le BTC.',
-          forex: 'Mouvement immédiat à 14h30 (CET) sur le Dollar Index.',
-          gold: 'Fluctuations rapides de $10 à $20 sur l\'Or.',
-          stocks: 'Très suivi par les algorithmes de trading haute fréquence.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-cont-claims`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Demandes Continues d\'Allocations Chômage (Continuing Claims)',
-        category: 'Emploi',
-        impact: 'MOYEN',
-        forecast: '1.84M',
-        actual: isPastOrToday ? '1.83M' : '-',
-        previous: '1.85M',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Nombre de personnes recevant des prestations chômage de manière continue.',
-        tradingImpact: {
-          crypto: 'Indicateur de la durée du chômage aux USA.',
-          forex: 'Complément direct de l\'Initial Claims.',
-          gold: 'Neutre.',
-          stocks: 'Surveillé par la Fed.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-gdp`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'PIB Trimestriel Révisé US (Prelim GDP q/q)',
-        category: 'Croissance / PIB',
-        impact: 'FORT',
-        forecast: '2.8%',
-        actual: isPastOrToday ? '3.0%' : '-',
-        previous: '2.8%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Estimation officielle de la croissance du produit intérieur brut américain.',
-        tradingImpact: {
-          crypto: 'Confirme le scénario d\'atterrissage en douceur (Soft Landing).',
-          forex: 'Solide moteur de tendance pour l\'USD.',
-          gold: 'Impact sur la valeur refuge.',
-          stocks: 'Catalyseur pour le S&P 500 et le Dow Jones.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-durable-goods`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Commandes de Biens Durables US (Core Durable Goods Orders m/m)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '0.4%',
-        actual: isPastOrToday ? '0.6%' : '-',
-        previous: '0.2%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Commandes passées aux industriels pour des biens d\'une durée de vie supérieure à 3 ans.',
-        tradingImpact: {
-          crypto: 'Soutient la confiance économique.',
-          forex: 'Impact immédiat sur le Dollar américain.',
-          gold: 'Légères variations.',
-          stocks: 'Influence le secteur industriel (XLI).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-natgas`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Stocks de Gaz Naturel EIA (EIA Natural Gas Storage)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '+35B',
-        actual: isPastOrToday ? '+32B' : '-',
-        previous: '+40B',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Variation hebdomadaire des réserves de gaz naturel en stockage souterrain aux USA.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Volatilité sur les contrats Natural Gas (NG) et producteurs d\'énergie.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-bills`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '15:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Émission de Bons du Trésor US à Court Terme (4-Week Bill Auction)',
-        category: 'Taux Directeurs',
-        impact: 'FAIBLE',
-        forecast: '5.20%',
-        actual: isPastOrToday ? '5.18%' : '-',
-        previous: '5.22%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Taux de rendement sur la dette souveraine US à très court terme.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Indicateur de liquidité bancaire monétaire.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-fed-balance`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '20:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Bilan Hebdomadaire de la Réserve Fédérale (Fed Balance Sheet)',
-        category: 'Taux Directeurs',
-        impact: 'FAIBLE',
-        forecast: '6.90T',
-        actual: isPastOrToday ? '6.88T' : '-',
-        previous: '6.92T',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Évolution du total des actifs au bilan de la Fed (mesure du Quantitative Tightening / QT).',
-        tradingImpact: {
-          crypto: 'Surveillé de près par les analystes Bitcoin pour la liquidité globale (Global M2).',
-          forex: 'Impact structurel sur le Dollar US.',
-          gold: 'Impact à moyen terme sur l\'Or.',
-          stocks: 'Influence le bilan des liquidités bancaires.',
-        },
-      });
-    }
-
-    // --- VENDREDI (Friday = 5) ---
-    if (dayOfWeek === 5) {
-      events.push({
-        id: `m-evt-${isoDate}-jpy-cpi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '00:30',
-        country: '🇯🇵 JP',
-        currency: 'JPY',
-        event: 'Inflation IPC Sous-Jacente Tokyo (Tokyo Core CPI y/y)',
-        category: 'Inflation',
-        impact: 'FORT',
-        forecast: '2.2%',
-        actual: isPastOrToday ? '2.4%' : '-',
-        previous: '2.1%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Indicateur précurseur n°1 de l\'inflation nationale au Japon pour la BOJ.',
-        tradingImpact: {
-          crypto: 'Sensibilité aux anticipations de hausse de taux au Japon.',
-          forex: 'Très forte volatilité sur USD/JPY et crosses JPY.',
-          gold: 'Neutre.',
-          stocks: 'Impacte le Nikkei 225.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-cny-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '01:30',
-        country: '🇨🇳 CN',
-        currency: 'CNY',
-        event: 'Indices PMI Officiels Chinois (Manufacturing & Non-Manufacturing PMI)',
-        category: 'Commerce / Indice',
-        impact: 'FORT',
-        forecast: '49.8',
-        actual: isPastOrToday ? '50.2' : '-',
-        previous: '49.5',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Baromètre gouvernemental officiel de l\'économie chinoise.',
-        tradingImpact: {
-          crypto: 'Forte sensibilité sur le marché des cryptomonnaies asiatiques.',
-          forex: 'Impacte fortement l\'AUD, le NZD et le Yuan.',
-          gold: 'Influence la demande physique d\'Or en Asie.',
-          stocks: 'Détermine le Hang Seng et le Shanghai Composite.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-french-cpi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '06:45',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Inflation IPC Flash France (French Flash CPI m/m & y/y)',
-        category: 'Inflation',
-        impact: 'MOYEN',
-        forecast: '2.1%',
-        actual: isPastOrToday ? '2.0%' : '-',
-        previous: '2.2%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Estimation avancée de l\'inflation des prix à la consommation en France.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Ajustement intraday sur l\'EUR.',
-          gold: 'Neutre.',
-          stocks: 'Impact sur le CAC 40.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-chf-kof`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '07:00',
-        country: '🇨🇭 CH',
-        currency: 'CHF',
-        event: 'Baromètre Économique KOF Suisse (KOF Economic Barometer)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '101.2',
-        actual: isPastOrToday ? '101.8' : '-',
-        previous: '100.5',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Indicateur composite prédisant la performance de l\'économie suisse à 6 mois.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Micro-mouvement sur USD/CHF.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-eur-flash-cpi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '09:00',
-        country: '🇪🇺 EU',
-        currency: 'EUR',
-        event: 'Inflation IPC Sous-Jacente Flash Zone Euro (Core CPI Flash Estimate y/y)',
-        category: 'Inflation',
-        impact: 'FORT',
-        forecast: '2.6%',
-        actual: isPastOrToday ? '2.6%' : '-',
-        previous: '2.7%',
-        bias: 'NEUTRE',
-        period: 'month',
-        description: 'Indicateur clé d\'inflation sous-jacente pour l\'ensemble des 20 pays de la Zone Euro.',
-        tradingImpact: {
-          crypto: 'Soutient la liquidité en Euro.',
-          forex: 'Impulsion majeure sur l\'EUR/USD et EUR/GBP.',
-          gold: 'Neutre.',
-          stocks: 'Impact direct sur le DAX 40 et l\'EuroStoxx 50.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-cad-emp`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇨🇦 CA',
-        currency: 'CAD',
-        event: 'Rapport sur l\'Emploi Canadien & Taux de Chômage',
-        category: 'Emploi',
-        impact: 'FORT',
-        forecast: '22.5K',
-        actual: isPastOrToday ? '27.4K' : '-',
-        previous: '18.2K',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Publication mensuelle majeure des créations d\'emplois et du chômage au Canada.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Mouvements explosifs sur USD/CAD, EUR/CAD, CAD/JPY.',
-          gold: 'Fluctuations secondaires.',
-          stocks: 'Impact sur l\'indice TSX canadien.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-cad-gdp`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇨🇦 CA',
-        currency: 'CAD',
-        event: 'PIB Mensuel du Canada (Canada Monthly GDP m/m)',
-        category: 'Croissance / PIB',
-        impact: 'FORT',
-        forecast: '0.2%',
-        actual: isPastOrToday ? '0.3%' : '-',
-        previous: '0.1%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Croissance économique mensuelle globale du Canada.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Volatilité sur le Dollar Canadien.',
-          gold: 'Neutre.',
-          stocks: 'Soutient le TSX.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-nfp-pce`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Rapport Officiel Emploi NFP (Non-Farm Payrolls) & Taux de Chômage',
-        category: 'Emploi',
-        impact: 'FORT',
-        forecast: '175K',
-        actual: isPastOrToday ? '182K' : '-',
-        previous: '168K',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'L\'annonce économique la plus volatile du calendrier Forex Factory.',
-        tradingImpact: {
-          crypto: 'Provoque les plus grandes bougies d\'impulsion du mois sur BTC/USD et ETH/USD.',
-          forex: 'Volatilité maximale sur EUR/USD, GBP/USD, USD/JPY, USD/CHF.',
-          gold: 'Mouvements rapides de $30 à $60/oz sur l\'Or (XAU/USD).',
-          stocks: 'Définit la tendance générale de Wall Street pour les semaines suivantes.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-pce`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice des Prix Core PCE (MoM & YoY)',
-        category: 'Inflation',
-        impact: 'FORT',
-        forecast: '0.2%',
-        actual: isPastOrToday ? '0.2%' : '-',
-        previous: '0.2%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'La mesure d\'inflation privilégiée par la Réserve Fédérale pour fixer les taux.',
-        tradingImpact: {
-          crypto: 'Soutient la hausse si l\'inflation sous-jacente reste contenue.',
-          forex: 'Dernière impulsion majeure de fin de semaine sur le Dollar.',
-          gold: 'Fixe la tendance de clôture hebdomadaire sur l\'Or.',
-          stocks: 'Ajustements institutionnels massifs sur le Nasdaq.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-hourly-earnings`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Salaire Horaire Moyen Américain (Average Hourly Earnings m/m)',
-        category: 'Emploi',
-        impact: 'MOYEN',
-        forecast: '0.3%',
-        actual: isPastOrToday ? '0.3%' : '-',
-        previous: '0.3%',
-        bias: 'NEUTRE',
-        period: 'month',
-        description: 'Mesure de l\'inflation par les salaires aux États-Unis.',
-        tradingImpact: {
-          crypto: 'Pression sur les taux si les salaires s\'envolent.',
-          forex: 'Catalyseur immédiat sur l\'USD.',
-          gold: 'Fluctuations sur les métaux précieux.',
-          stocks: 'Impact sur les marges des entreprises.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-spending`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '12:30',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Dépenses & Revenus des Ménages Américains (Personal Spending m/m)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '0.4%',
-        actual: isPastOrToday ? '0.5%' : '-',
-        previous: '0.3%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Mesure de la capacité financière et de la consommation réelle des ménages.',
-        tradingImpact: {
-          crypto: 'Soutient la croissance et les actifs risqués.',
-          forex: 'Appréciation du Dollar US.',
-          gold: 'Neutre.',
-          stocks: 'Très positif pour le secteur de la consommation discrétionnaire (XLY).',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-chicago-pmi`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '13:45',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice PMI de Chicago (Chicago PMI)',
-        category: 'Commerce / Indice',
-        impact: 'MOYEN',
-        forecast: '45.3',
-        actual: isPastOrToday ? '46.1' : '-',
-        previous: '44.8',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Baromètre d\'activité économique industrielle et commerciale de la région de Chicago.',
-        tradingImpact: {
-          crypto: 'Impact modéré sur les marchés.',
-          forex: 'Volatilité de milieu de séance sur l\'USD.',
-          gold: 'Neutre.',
-          stocks: 'Suivi par les traders actions avant la clôture.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-uom`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Indice du Sentiment des Consommateurs Université du Michigan (UoM)',
-        category: 'Commerce / Indice',
-        impact: 'FORT',
-        forecast: '68.5',
-        actual: isPastOrToday ? '70.2' : '-',
-        previous: '66.4',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Enquête de référence de l\'Université du Michigan sur le sentiment économique et les anticipations d\'inflation.',
-        tradingImpact: {
-          crypto: 'Très réactif aux composantes d\'anticipation d\'inflation.',
-          forex: 'Définit le sentiment de clôture du vendredi sur l\'USD.',
-          gold: 'Influence les prises de bénéfices de fin de semaine.',
-          stocks: 'Clôture hebdomadaire des marchés d\'actions US.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-factory-orders`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '14:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Commandes d\'Usine Américaines (Factory Orders m/m)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '0.3%',
-        actual: isPastOrToday ? '0.5%' : '-',
-        previous: '-0.2%',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Total des nouvelles commandes reçues par les usines manufacturières américaines.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Neutre.',
-          gold: 'Neutre.',
-          stocks: 'Neutre.',
-        },
-      });
-
-      events.push({
-        id: `m-evt-${isoDate}-usd-rig-count`,
-        date: isoDate,
-        dateDisplay: displayDate,
-        time: '17:00',
-        country: '🇺🇸 US',
-        currency: 'USD',
-        event: 'Nombre de Plateformes de Forage US Baker Hughes (Rig Count)',
-        category: 'Commerce / Indice',
-        impact: 'FAIBLE',
-        forecast: '585',
-        actual: isPastOrToday ? '588' : '-',
-        previous: '586',
-        bias: 'HAUSSIER',
-        period: 'month',
-        description: 'Comptage hebdomadaire des plates-formes pétrolières et gazières en activité aux États-Unis.',
-        tradingImpact: {
-          crypto: 'Neutre.',
-          forex: 'Impact sur le CAD.',
-          gold: 'Neutre.',
-          stocks: 'Secteur de l\'énergie (WTI/Brent).',
-        },
-      });
-    }
-  }
-
-  // Sort chronological
-  events.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-
-  return events;
-}
 
 interface EconomicDataSectionProps {
   activeAsset: Asset;
@@ -1744,13 +329,12 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     }
   }, [selectedMonthValue]);
 
-  // Today ISO date string
-  const todayIsoStr = useMemo(() => {
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }, [now.toDateString()]);
+  // Today ISO date string in active utcOffsetHours
+  const weekRanges = useMemo(() => {
+    return getNowPartsInOffset(utcOffsetHours, now.getTime());
+  }, [utcOffsetHours, Math.floor(now.getTime() / 60000)]);
+
+  const todayIsoStr = weekRanges.todayIso;
 
   // Selected Day Filter (YYYY-MM-DD or null for whole month)
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -1815,19 +399,21 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedEvent, setSelectedEvent] = useState<MacroEvent | null>(null);
 
-  // Live Forex Factory state
+  // Live Forex Factory state (100% real data, zero static fallback)
   const [ffLiveEvents, setFfLiveEvents] = useState<MacroEvent[] | null>(null);
-  const [isFFSyncing, setIsFFSyncing] = useState<boolean>(false);
+  const [isFFSyncing, setIsFFSyncing] = useState<boolean>(true);
   const [lastSyncedTime, setLastSyncedTime] = useState<string>('');
   const [ffSource, setFfSource] = useState<string>('Forex Factory Live Stream');
   const [quickPeriod, setQuickPeriod] = useState<'this_week' | 'next_week' | 'today' | 'month'>('this_week');
 
-  const syncForexFactoryFeed = async () => {
+  const syncForexFactoryFeed = async (forceRefresh = true) => {
     setIsFFSyncing(true);
-    const result = await fetchForexFactoryEvents();
-    if (result && result.events && result.events.length > 0) {
-      setFfLiveEvents(result.events);
-      if (result.source) setFfSource(result.source);
+    try {
+      const result = await fetchForexFactoryEvents(forceRefresh);
+      setFfLiveEvents(result?.events || []);
+      if (result?.source) setFfSource(result.source);
+    } catch {
+      setFfLiveEvents([]);
     }
     setLastSyncedTime(new Date().toLocaleTimeString());
     setIsFFSyncing(false);
@@ -1835,121 +421,103 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
   useEffect(() => {
     let active = true;
-    const syncFF = async () => {
+    const syncFF = async (forceRefresh = false) => {
       setIsFFSyncing(true);
-      const result = await fetchForexFactoryEvents();
-      if (active) {
-        if (result && result.events && result.events.length > 0) {
-          setFfLiveEvents(result.events);
-          if (result.source) setFfSource(result.source);
+      try {
+        const result = await fetchForexFactoryEvents(forceRefresh);
+        if (active) {
+          setFfLiveEvents(result?.events || []);
+          if (result?.source) setFfSource(result.source);
         }
-        setLastSyncedTime(new Date().toLocaleTimeString());
-        setIsFFSyncing(false);
+      } catch {
+        if (active) setFfLiveEvents([]);
+      } finally {
+        if (active) {
+          setLastSyncedTime(new Date().toLocaleTimeString());
+          setIsFFSyncing(false);
+        }
       }
     };
-    syncFF();
+    syncFF(false);
 
-    // Auto sync live macro feed every 15 seconds for continuous real-time synchronization
-    const interval = setInterval(syncFF, 15000);
+    // Auto sync live macro feed every 60 seconds
+    const interval = setInterval(() => syncFF(false), 60000);
 
-    const handleKeysUpdated = () => syncFF();
-    window.addEventListener('api_keys_updated', handleKeysUpdated);
-    window.addEventListener('account_connected_refresh', handleKeysUpdated);
+    const handleForceSync = () => syncFF(true);
+    window.addEventListener('api_keys_updated', handleForceSync);
+    window.addEventListener('account_connected_refresh', handleForceSync);
+    window.addEventListener('app_force_refresh', handleForceSync);
 
     return () => {
       active = false;
       clearInterval(interval);
-      window.removeEventListener('api_keys_updated', handleKeysUpdated);
-      window.removeEventListener('account_connected_refresh', handleKeysUpdated);
+      window.removeEventListener('api_keys_updated', handleForceSync);
+      window.removeEventListener('account_connected_refresh', handleForceSync);
+      window.removeEventListener('app_force_refresh', handleForceSync);
     };
   }, []);
 
-  // Dynamic generated events for selected month
-  const generatedMonthEvents = useMemo(() => {
-    return generateEventsForMonth(activeMonthObj.year, activeMonthObj.monthIndex, now, language);
-  }, [activeMonthObj.year, activeMonthObj.monthIndex, now.toDateString(), language]);
+  // Complete repository of real-time events translated AND shifted to active utcOffsetHours
+  type LocalizedMacroEvent = MacroEvent & {
+    displayDateIso: string;
+    displayTime: string;
+    displayDateLabel: string;
+    sortMs: number;
+  };
 
-  // Calculate start/end of this week and next week
-  const weekRanges = useMemo(() => {
-    const today = new Date();
-    const dayOfWeek = today.getDay(); // 0 is Sun, 1 is Mon
-    const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    
-    const thisWeekMon = new Date(today);
-    thisWeekMon.setDate(today.getDate() + diffToMon);
-    thisWeekMon.setHours(0, 0, 0, 0);
+  const allEventsForView: LocalizedMacroEvent[] = useMemo(() => {
+    const rawEvents: MacroEvent[] = ffLiveEvents || [];
 
-    const thisWeekSun = new Date(thisWeekMon);
-    thisWeekSun.setDate(thisWeekMon.getDate() + 6);
-    thisWeekSun.setHours(23, 59, 59, 999);
+    return rawEvents
+      .map((evt) => {
+        const translated = translateMacroEvent(evt, language);
+        const tz = formatWithTimezone(translated.date, translated.time, utcOffsetHours);
+        return {
+          ...translated,
+          displayDateIso: tz.dateIso,
+          displayTime: tz.formattedTime,
+          displayDateLabel: tz.formattedDate,
+          sortMs: translated.timestampMs ?? tz.utcTimestampMs,
+        };
+      })
+      .sort((a, b) => a.sortMs - b.sortMs);
+  }, [ffLiveEvents, language, utcOffsetHours]);
 
-    const nextWeekMon = new Date(thisWeekMon);
-    nextWeekMon.setDate(thisWeekMon.getDate() + 7);
-    nextWeekMon.setHours(0, 0, 0, 0);
-
-    const nextWeekSun = new Date(nextWeekMon);
-    nextWeekSun.setDate(nextWeekMon.getDate() + 6);
-    nextWeekSun.setHours(23, 59, 59, 999);
-
-    const toIso = (d: Date) => {
-      const yr = d.getFullYear();
-      const mo = String(d.getMonth() + 1).padStart(2, '0');
-      const dy = String(d.getDate()).padStart(2, '0');
-      return `${yr}-${mo}-${dy}`;
-    };
-
-    return {
-      todayIso: toIso(today),
-      thisWeekStart: toIso(thisWeekMon),
-      thisWeekEnd: toIso(thisWeekSun),
-      nextWeekStart: toIso(nextWeekMon),
-      nextWeekEnd: toIso(nextWeekSun),
-    };
-  }, []);
-
-  // Complete repository of all events translated
-  const allEventsForView = useMemo(() => {
-    let rawEvents: MacroEvent[] = [];
-    if (ffLiveEvents && ffLiveEvents.length > 0) {
-      rawEvents = ffLiveEvents;
-    } else {
-      rawEvents = generatedMonthEvents;
-    }
-    return rawEvents.map((evt) => translateMacroEvent(evt, language));
-  }, [ffLiveEvents, generatedMonthEvents, language]);
-
-  // Combined events translated (Forex Factory real-time live feed enabled by default)
+  // Combined events filtered by period using timezone-adjusted displayDateIso
   const monthEvents = useMemo(() => {
     if (selectedDay) {
       return allEventsForView;
     }
     if (quickPeriod === 'this_week') {
-      return allEventsForView.filter((e) => e.date >= weekRanges.thisWeekStart && e.date <= weekRanges.thisWeekEnd);
+      return allEventsForView.filter(
+        (e) => e.displayDateIso >= weekRanges.thisWeekStart && e.displayDateIso <= weekRanges.thisWeekEnd
+      );
     }
     if (quickPeriod === 'next_week') {
-      return allEventsForView.filter((e) => e.date >= weekRanges.nextWeekStart && e.date <= weekRanges.nextWeekEnd);
+      return allEventsForView.filter(
+        (e) => e.displayDateIso >= weekRanges.nextWeekStart && e.displayDateIso <= weekRanges.nextWeekEnd
+      );
     }
     if (quickPeriod === 'today') {
-      return allEventsForView.filter((e) => e.date === weekRanges.todayIso);
+      return allEventsForView.filter((e) => e.displayDateIso === weekRanges.todayIso);
     }
     const monthPrefix = activeMonthObj.value; // YYYY-MM
-    const inMonth = allEventsForView.filter((e) => e.date.startsWith(monthPrefix));
+    const inMonth = allEventsForView.filter((e) => e.displayDateIso.startsWith(monthPrefix));
     return inMonth.length > 0 ? inMonth : allEventsForView;
   }, [allEventsForView, selectedDay, quickPeriod, weekRanges, activeMonthObj.value]);
 
-  // Next upcoming high-impact event
+  // Next upcoming high-impact event (exact timestamp comparison)
   const nextHighImpactEvent = useMemo(() => {
-    const list = allEventsForView;
-    const nowIso = new Date().toISOString().slice(0, 10);
-    const upcoming = list.filter((e) => e.impact === 'FORT' && e.date >= nowIso);
+    const nowMs = Date.now();
+    const upcoming = allEventsForView.filter((e) => e.impact === 'FORT' && e.sortMs >= nowMs - 5 * 60_000);
     return upcoming.length > 0 ? upcoming[0] : null;
   }, [allEventsForView]);
 
   // Filter events
   const filteredEvents = useMemo(() => {
     return monthEvents.filter((evt) => {
-      // Day filter
-      if (selectedDay && evt.date !== selectedDay) return false;
+      // Day filter (using timezone-shifted displayDateIso)
+      if (selectedDay && evt.displayDateIso !== selectedDay) return false;
 
       // Impact filter
       if (!selectedImpacts.includes(evt.impact)) return false;
@@ -1978,15 +546,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     }
   }, [filteredEvents]);
 
-  // Calendar Grid Data Calculation for Active Month
+  // Calendar Grid Data Calculation for Active Month (grouped by timezone-adjusted displayDateIso)
   const calendarDaysData = useMemo(() => {
     const year = activeMonthObj.year;
     const month = activeMonthObj.monthIndex;
 
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const firstDayIndex = (new Date(year, month, 1).getDay() + 6) % 7; // 0 for Monday, 6 for Sunday
-
-    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     const days = [];
 
@@ -1998,8 +564,8 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     // Days of month
     for (let day = 1; day <= daysInMonth; day++) {
       const dateIso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const dayEvts = allEventsForView.filter((e) => e.date === dateIso);
-      const isToday = dateIso === todayIso;
+      const dayEvts = allEventsForView.filter((e) => e.displayDateIso === dateIso);
+      const isToday = dateIso === todayIsoStr;
 
       days.push({
         dayNumber: day,
@@ -2010,7 +576,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     }
 
     return days;
-  }, [activeMonthObj, allEventsForView, now]);
+  }, [activeMonthObj, allEventsForView, todayIsoStr]);
 
   const toggleImpact = (impact: 'FORT' | 'MOYEN' | 'FAIBLE') => {
     setSelectedImpacts((prev) => {
@@ -2140,7 +706,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
         <div className="flex items-center gap-2">
           <button
-            onClick={syncForexFactoryFeed}
+            onClick={() => syncForexFactoryFeed(true)}
             disabled={isFFSyncing}
             className="px-3.5 py-1.5 font-bold rounded-lg text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-500/30 disabled:opacity-50 transition-all flex items-center gap-2 shadow-sm"
             title={language === 'fr' ? 'Forcer la synchronisation avec Forex Factory' : 'Force Forex Factory sync'}
@@ -2171,7 +737,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 {nextHighImpactEvent.country} {nextHighImpactEvent.event}
               </span>
               <span className="text-slate-400 font-mono">
-                📅 {nextHighImpactEvent.dateDisplay} à {nextHighImpactEvent.time}
+                📅 {nextHighImpactEvent.displayDateLabel} {language === 'fr' ? 'à' : 'at'} {nextHighImpactEvent.displayTime}
               </span>
             </div>
           </div>
@@ -2332,7 +898,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               <button
                 onClick={() => {
                   setViewMode('today');
-                  const currentMonthVal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                  const currentMonthVal = weekRanges.currentMonthValue;
                   if (availableMonths.some((m) => m.value === currentMonthVal)) {
                     setSelectedMonthValue(currentMonthVal);
                   }
@@ -2631,7 +1197,37 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Economic Events List (2 Cols) */}
         <div className="lg:col-span-2 space-y-3">
-          {filteredEvents.length === 0 ? (
+          {isFFSyncing && allEventsForView.length === 0 ? (
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-3">
+              <RotateCw className="w-8 h-8 text-emerald-400 animate-spin mx-auto" />
+              <p className="text-sm font-semibold text-slate-300">
+                {language === 'fr'
+                  ? 'Chargement des données officielles Forex Factory en temps réel...'
+                  : 'Loading official real-time Forex Factory data...'}
+              </p>
+            </div>
+          ) : allEventsForView.length === 0 ? (
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-3">
+              <ShieldAlert className="w-10 h-10 text-amber-400 mx-auto" />
+              <h4 className="font-bold text-slate-200 text-sm">
+                {language === 'fr'
+                  ? 'Flux Forex Factory temporairement inaccessible.'
+                  : 'Forex Factory live feed temporarily unreachable.'}
+              </h4>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                {language === 'fr'
+                  ? "Aucune donnée fictive n'est affichée. Cliquez ci-dessous pour relancer la synchronisation officielle en temps réel."
+                  : 'No synthetic data is shown. Click below to retry the official live feed.'}
+              </p>
+              <button
+                onClick={() => syncForexFactoryFeed(true)}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1.5"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>{language === 'fr' ? 'Synchroniser Forex Factory' : 'Sync Forex Factory'}</span>
+              </button>
+            </div>
+          ) : filteredEvents.length === 0 ? (
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-3">
               <ShieldAlert className="w-10 h-10 text-amber-400 mx-auto" />
               <h4 className="font-bold text-slate-200 text-sm">
@@ -2662,7 +1258,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 <span className="flex items-center gap-2">
                   <BarChart3 className="w-4 h-4 text-emerald-400" />
                   <span>
-                    {language === 'fr' ? 'Données Économiques' : 'Economic Data'} ({filteredEvents.length} {language === 'fr' ? 'événements' : 'events'}) — {activeMonthObj.label}
+                    {language === 'fr' ? 'Données Économiques' : 'Economic Data'} ({filteredEvents.length} {language === 'fr' ? 'événements' : 'events'}) — UTC{utcOffsetHours >= 0 ? '+' : ''}{utcOffsetHours}
                   </span>
                 </span>
                 <span className="text-[11px] font-mono text-slate-400 font-normal">
@@ -2673,11 +1269,8 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               <div className="divide-y divide-slate-800/80">
                 {filteredEvents.map((evt) => {
                   const isSelected = selectedEvent?.id === evt.id;
-                  const { formattedTime, formattedDate } = formatWithTimezone(
-                    evt.date,
-                    evt.time,
-                    utcOffsetHours
-                  );
+                  const formattedTime = evt.displayTime;
+                  const formattedDate = evt.displayDateLabel;
                   return (
                     <div
                       key={evt.id}

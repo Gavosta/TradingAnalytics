@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { StockPortfolioItem, DividendCalendarEvent } from '../types';
 import { useLanguage } from '../context/LanguageContext';
+import { getApiUrl } from '../utils/apiConfig';
+import { fetchPublicQuotes } from '../services/unifiedMarketData';
+import { fetchBinance24hTickers, toBinancePair } from '../services/realtimeMarket';
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
   BarChart,
   Bar,
   PieChart,
@@ -182,15 +183,89 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
   const [dividendFrequency, setDividendFrequency] = useState<'monthly' | 'quarterly' | 'semi-annual' | 'annual'>('quarterly');
   const [nextPaymentDate, setNextPaymentDate] = useState('2026-09-15');
 
+  const [liveRates, setLiveRates] = useState<Record<string, { rate: number; symbol: string; label: string; name: string }>>(EXCHANGE_RATES);
+  const [fxSyncLabel, setFxSyncLabel] = useState<string>('');
+
+  const syncLiveFxAndQuotes = useCallback(async (forceRefresh = false) => {
+    try {
+      const fxRes = await fetch(getApiUrl(`/api/fx-rates${forceRefresh ? '?refresh=1' : ''}`), {
+        cache: 'no-store',
+      });
+      if (fxRes.ok) {
+        const fxJson = await fxRes.json();
+        if (fxJson?.rates && typeof fxJson.rates === 'object') {
+          setLiveRates((prev) => {
+            const next = { ...prev };
+            Object.keys(next).forEach((code) => {
+              const liveRate = Number(fxJson.rates[code]);
+              if (Number.isFinite(liveRate) && liveRate > 0) {
+                next[code] = { ...next[code], rate: liveRate };
+              }
+            });
+            return next;
+          });
+          setFxSyncLabel(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
+        }
+      }
+    } catch {
+      // keep existing rates on transient error
+    }
+
+    if (portfolio.length > 0) {
+      try {
+        const nonBinance: string[] = [];
+        portfolio.forEach((p) => {
+          const guessCat = p.assetType === 'CRYPTO' ? 'crypto' : undefined;
+          if (!toBinancePair(p.symbol, guessCat)) {
+            nonBinance.push(p.symbol);
+          }
+        });
+
+        const [binanceMap, publicQuotes] = await Promise.all([
+          fetchBinance24hTickers().catch(() => null),
+          nonBinance.length > 0 ? fetchPublicQuotes(nonBinance, forceRefresh).catch(() => ({})) : Promise.resolve({}),
+        ]);
+
+        portfolio.forEach((item) => {
+          const guessCat = item.assetType === 'CRYPTO' ? 'crypto' : undefined;
+          const bPair = toBinancePair(item.symbol, guessCat);
+          let livePrice = 0;
+          if (bPair && binanceMap && binanceMap[bPair]) {
+            livePrice = binanceMap[bPair].price;
+          } else {
+            const q = (publicQuotes as Record<string, any>)[item.symbol];
+            if (q && q.price > 0) livePrice = q.price;
+          }
+          if (livePrice > 0 && Math.abs(livePrice - item.currentPrice) > 0.0001) {
+            onUpdateStock(item.id, { currentPrice: livePrice });
+          }
+        });
+      } catch {
+        // keep current prices
+      }
+    }
+  }, [portfolio, onUpdateStock]);
+
+  useEffect(() => {
+    syncLiveFxAndQuotes(false);
+    const interval = setInterval(() => syncLiveFxAndQuotes(false), 300_000);
+    const handleForceRefresh = () => syncLiveFxAndQuotes(true);
+    window.addEventListener('app_force_refresh', handleForceRefresh);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('app_force_refresh', handleForceRefresh);
+    };
+  }, [syncLiveFxAndQuotes]);
+
   const activePortfolio = portfolio;
 
-  // Currency Conversion Helper
+  // Currency Conversion Helper (uses live ECB / Open ER-API FX rates)
   const convertFromUSD = (valUSD: number, targetCurr: string, itemNativeCurr?: string): { value: number; symbol: string; code: string } => {
     let curr = targetCurr;
     if (targetCurr === 'NATIVE') {
       curr = itemNativeCurr || 'USD';
     }
-    const info = EXCHANGE_RATES[curr] || EXCHANGE_RATES['USD'];
+    const info = liveRates[curr] || liveRates['USD'];
     return {
       value: valUSD * info.rate,
       symbol: info.symbol,
@@ -217,7 +292,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
   const portfolioYield = totalValueUSD > 0 ? (totalAnnualDividendsUSD / totalValueUSD) * 100 : 0;
 
   // Active Display Currency Symbol
-  const currentCurrencyInfo = EXCHANGE_RATES[displayCurrency === 'NATIVE' ? 'USD' : displayCurrency] || EXCHANGE_RATES['USD'];
+  const currentCurrencyInfo = liveRates[displayCurrency === 'NATIVE' ? 'USD' : displayCurrency] || liveRates['USD'];
 
   // Monthly Dividend Distribution Data
   const monthlyDividendData = MONTH_NAMES.map((mName, mIdx) => {
@@ -251,21 +326,12 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
     };
   });
 
-  // Portfolio Growth History (Simulated trajectory converted)
-  const historyData = [
-    { month: 'M-11', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.78, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.82, displayCurrency).value.toFixed(0)) },
-    { month: 'M-10', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.81, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.84, displayCurrency).value.toFixed(0)) },
-    { month: 'M-9', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.83, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.86, displayCurrency).value.toFixed(0)) },
-    { month: 'M-8', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.80, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.87, displayCurrency).value.toFixed(0)) },
-    { month: 'M-7', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.86, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.89, displayCurrency).value.toFixed(0)) },
-    { month: 'M-6', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.89, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.91, displayCurrency).value.toFixed(0)) },
-    { month: 'M-5', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.87, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.93, displayCurrency).value.toFixed(0)) },
-    { month: 'M-4', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.92, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.95, displayCurrency).value.toFixed(0)) },
-    { month: 'M-3', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.94, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.97, displayCurrency).value.toFixed(0)) },
-    { month: 'M-2', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.97, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.98, displayCurrency).value.toFixed(0)) },
-    { month: 'M-1', Valeur: parseFloat(convertFromUSD(totalValueUSD * 0.99, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD * 0.99, displayCurrency).value.toFixed(0)) },
-    { month: 'Actuel', Valeur: parseFloat(convertFromUSD(totalValueUSD, displayCurrency).value.toFixed(0)), Investi: parseFloat(convertFromUSD(totalCostUSD, displayCurrency).value.toFixed(0)) },
-  ];
+  // Real Portfolio Holdings Value vs Cost Basis Breakdown (Zero simulated history)
+  const positionComparisonData = activePortfolio.slice(0, 12).map((s) => ({
+    symbol: s.symbol,
+    Valeur: parseFloat(convertFromUSD(s.shares * s.currentPrice, displayCurrency).value.toFixed(2)),
+    Investi: parseFloat(convertFromUSD(s.shares * s.avgCostBasis, displayCurrency).value.toFixed(2)),
+  }));
 
   // Sector Breakdown Data
   const sectorTotals: Record<string, number> = {};
@@ -400,6 +466,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
   const handleManualSync = async () => {
     setIsSyncing(true);
     try {
+      await syncLiveFxAndQuotes(true);
       if (onSyncUserData) {
         await onSyncUserData();
       }
@@ -475,9 +542,9 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
     }
   };
 
-  // Convert Widget calculation
-  const fromRate = (EXCHANGE_RATES[converterFrom] || EXCHANGE_RATES['USD']).rate;
-  const toRate = (EXCHANGE_RATES[converterTo] || EXCHANGE_RATES['EUR']).rate;
+  // Convert Widget calculation using live FX rates
+  const fromRate = (liveRates[converterFrom] || liveRates['USD']).rate;
+  const toRate = (liveRates[converterTo] || liveRates['EUR']).rate;
   const convertedResult = (converterAmount / fromRate) * toRate;
 
   return (
@@ -686,9 +753,9 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                   onChange={(e) => setConverterFrom(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-bold focus:outline-none focus:border-cyan-500"
                 >
-                  {Object.keys(EXCHANGE_RATES).map((code) => (
+                  {Object.keys(liveRates).map((code) => (
                     <option key={code} value={code}>
-                      {EXCHANGE_RATES[code].label} - {EXCHANGE_RATES[code].name}
+                      {liveRates[code].label} - {liveRates[code].name}
                     </option>
                   ))}
                 </select>
@@ -701,18 +768,20 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                   onChange={(e) => setConverterTo(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-bold focus:outline-none focus:border-cyan-500"
                 >
-                  {Object.keys(EXCHANGE_RATES).map((code) => (
+                  {Object.keys(liveRates).map((code) => (
                     <option key={code} value={code}>
-                      {EXCHANGE_RATES[code].label} - {EXCHANGE_RATES[code].name}
+                      {liveRates[code].label} - {liveRates[code].name}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="bg-slate-900 border border-cyan-500/30 p-2.5 rounded-lg flex flex-col justify-center">
-                <span className="text-[10px] text-slate-400 font-semibold">Résultat Converti :</span>
+                <span className="text-[10px] text-slate-400 font-semibold">
+                  Résultat Converti {fxSyncLabel ? `(FX Live ${fxSyncLabel})` : '(FX Live)'} :
+                </span>
                 <span className="text-base font-black font-mono text-emerald-400 mt-0.5">
-                  {(EXCHANGE_RATES[converterTo] || EXCHANGE_RATES['EUR']).symbol}
+                  {(liveRates[converterTo] || liveRates['EUR']).symbol}
                   {convertedResult.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
@@ -777,44 +846,41 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
       {/* Main Visual Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        {/* Chart 1: Graphique de l'évolution de la valeur du portefeuille */}
+        {/* Chart 1: Valeur Live vs Coût Investi par Position (Données Réelles) */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-5 space-y-4 shadow-lg min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-emerald-400 shrink-0" />
               <h3 className="text-sm font-bold text-slate-100">
-                Graphique d'Évolution de la Valeur ({currentCurrencyInfo.symbol})
+                Valeur Actuelle vs Coût Investi ({currentCurrencyInfo.symbol})
               </h3>
             </div>
             <span className="text-xs font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/30">
-              Trajectoire ({displayCurrency === 'NATIVE' ? 'USD' : displayCurrency})
+              Positions Réelles ({displayCurrency === 'NATIVE' ? 'USD' : displayCurrency})
             </span>
           </div>
 
           <div className="h-56 sm:h-64 w-full min-w-0">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={historyData}>
-                <defs>
-                  <linearGradient id="valGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                  </linearGradient>
-                  <linearGradient id="invGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="month" stroke="#64748b" tick={{ fontSize: 11 }} />
-                <YAxis stroke="#64748b" tick={{ fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '12px' }}
-                />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Area type="monotone" dataKey="Valeur" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#valGrad)" />
-                <Area type="monotone" dataKey="Investi" stroke="#06b6d4" strokeWidth={1.5} strokeDasharray="4 4" fillOpacity={1} fill="url(#invGrad)" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {positionComparisonData.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl p-4">
+                <p>Aucune position dans votre portefeuille pour le moment.</p>
+                <p className="text-[11px] text-slate-500 mt-1">Ajoutez un actif pour suivre sa valorisation en temps réel.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={positionComparisonData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="symbol" stroke="#64748b" tick={{ fontSize: 11 }} />
+                  <YAxis stroke="#64748b" tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '12px' }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  <Bar dataKey="Valeur" name="Valeur Live" fill="#10b981" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Investi" name="Coût Investi" fill="#06b6d4" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 

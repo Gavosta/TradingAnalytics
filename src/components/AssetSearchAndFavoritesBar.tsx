@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { Asset, AssetCategory } from '../types';
 import { useLanguage } from '../context/LanguageContext';
-import { FeedSourceType } from '../services/unifiedMarketData';
+import { FeedSourceType, fetchPublicQuotes } from '../services/unifiedMarketData';
+import { fetchBinanceCandles, toBinancePair } from '../services/realtimeMarket';
 
 interface AssetSearchAndFavoritesBarProps {
   assets: Asset[];
@@ -93,17 +94,16 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
       if (found) {
         list.push(found);
       } else {
-        // Create a fallback asset if not in main list
         list.push({
           symbol: sym,
           name: sym,
           category: 'crypto',
-          price: 100,
+          price: 0,
           change24h: 0,
           change24hAmount: 0,
-          high24h: 105,
-          low24h: 95,
-          volume24h: 'N/A',
+          high24h: 0,
+          low24h: 0,
+          volume24h: 'Sync...',
           decimals: 2,
         });
       }
@@ -157,13 +157,12 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
     }
   };
 
-  const handleAddCustomSymbol = () => {
+  const handleAddCustomSymbol = async () => {
     const cleanSym = searchQuery.trim().toUpperCase();
     if (!cleanSym) return;
 
     let cat: AssetCategory = 'stocks';
     let decimals = 2;
-    let price = 150.0;
 
     if (cleanSym.includes('USD') || cleanSym.includes('/') || cleanSym.length === 6) {
       if (cleanSym.includes('BTC') || cleanSym.includes('ETH') || cleanSym.includes('SOL') || cleanSym.includes('XRP')) {
@@ -171,23 +170,60 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
       } else if (cleanSym.includes('EUR') || cleanSym.includes('GBP') || cleanSym.includes('JPY') || cleanSym.includes('CHF')) {
         cat = 'forex';
         decimals = cleanSym.includes('JPY') ? 3 : 5;
-        price = 1.085;
       } else if (cleanSym.includes('XAU') || cleanSym.includes('XAG') || cleanSym.includes('OIL') || cleanSym.includes('WTI')) {
         cat = 'commodities';
-        price = cleanSym.includes('XAU') ? 2650.0 : 75.0;
+      } else if (cleanSym.includes('/USD')) {
+        cat = 'crypto';
+        decimals = 4;
       }
+    }
+
+    let price = 0;
+    let change24h = 0;
+    let change24hAmount = 0;
+    let high24h = 0;
+    let low24h = 0;
+    let volume24h = 'Live';
+
+    try {
+      if (toBinancePair(cleanSym, cat)) {
+        const bCandles = await fetchBinanceCandles(cleanSym, '1D', 2);
+        if (bCandles && bCandles.length > 0) {
+          const last = bCandles[bCandles.length - 1];
+          const prev = bCandles.length > 1 ? bCandles[bCandles.length - 2] : last;
+          price = last.close;
+          high24h = last.high;
+          low24h = last.low;
+          change24hAmount = Number((last.close - prev.close).toFixed(decimals));
+          change24h = prev.close > 0 ? Number((((last.close - prev.close) / prev.close) * 100).toFixed(2)) : 0;
+        }
+      }
+      if (price === 0) {
+        const quotes = await fetchPublicQuotes([cleanSym], true);
+        const q = quotes[cleanSym];
+        if (q && q.price > 0) {
+          price = q.price;
+          change24h = q.change24h;
+          change24hAmount = q.change24hAmount;
+          high24h = q.high24h;
+          low24h = q.low24h;
+          volume24h = q.volume24h;
+        }
+      }
+    } catch {
+      // keep 0 while waiting for stream
     }
 
     const newAsset: Asset = {
       symbol: cleanSym,
-      name: `${cleanSym} Instrument`,
+      name: cleanSym,
       category: cat,
       price,
-      change24h: +(Math.random() * 2 - 1).toFixed(2),
-      change24hAmount: +(price * 0.005).toFixed(decimals),
-      high24h: +(price * 1.02).toFixed(decimals),
-      low24h: +(price * 0.98).toFixed(decimals),
-      volume24h: '$1.2M',
+      change24h,
+      change24hAmount,
+      high24h,
+      low24h,
+      volume24h,
       decimals,
     };
 
@@ -200,8 +236,8 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
     setIsSearchFocused(false);
     showNotification(
       language === 'fr'
-        ? `Actif ${cleanSym} créé et synchronisé en favori !`
-        : `Asset ${cleanSym} created & synced to favorites!`
+        ? `Actif ${cleanSym} connecté au flux temps réel et ajouté en favori !`
+        : `Asset ${cleanSym} connected to live feed & synced to favorites!`
     );
   };
 

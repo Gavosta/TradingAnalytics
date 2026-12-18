@@ -3,36 +3,80 @@ export interface TimezoneOption {
   offsetHours: number;
 }
 
+const BROWSER_OFFSET_HOURS = -new Date().getTimezoneOffset() / 60;
+const BROWSER_OFFSET_LABEL = `UTC${BROWSER_OFFSET_HOURS >= 0 ? '+' : ''}${BROWSER_OFFSET_HOURS}`;
+
 export const TIMEZONE_OPTIONS: TimezoneOption[] = [
-  { label: 'Heure Locale (Navigateur)', offsetHours: -new Date().getTimezoneOffset() / 60 },
+  { label: `Heure Locale (${BROWSER_OFFSET_LABEL})`, offsetHours: BROWSER_OFFSET_HOURS },
+  { label: 'UTC-5 (New York / EST — Forex Factory)', offsetHours: -5 },
+  { label: 'UTC-4 (New York / EDT)', offsetHours: -4 },
+  { label: 'UTC-8 (Los Angeles / PST)', offsetHours: -8 },
   { label: 'UTC+0 (Londres / GMT)', offsetHours: 0 },
-  { label: 'UTC-5 (New York / EST)', offsetHours: -5 },
-  { label: 'UTC-4 (EDT)', offsetHours: -4 },
   { label: 'UTC+1 (Paris / Berlin / CET)', offsetHours: 1 },
-  { label: 'UTC+2 (EEST)', offsetHours: 2 },
-  { label: 'UTC+3 (Moscou / Dubaï UTC+4)', offsetHours: 3 },
+  { label: 'UTC+2 (EEST / CEST)', offsetHours: 2 },
+  { label: 'UTC+3 (Moscou / Istanbul)', offsetHours: 3 },
+  { label: 'UTC+4 (Dubaï)', offsetHours: 4 },
   { label: 'UTC+8 (Singapour / HK)', offsetHours: 8 },
   { label: 'UTC+9 (Tokyo / JST)', offsetHours: 9 },
 ];
 
+function toUtcIsoDate(d: Date): string {
+  const yr = d.getUTCFullYear();
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dy = String(d.getUTCDate()).padStart(2, '0');
+  return `${yr}-${mo}-${dy}`;
+}
+
 /**
- * Format date and time for an event or timestamp based on UTC offset hours
+ * Compute today's date, Forex Factory week boundaries (Sun-Sat), and month in the selected UTC offset
+ */
+export function getNowPartsInOffset(offsetHours: number, refNowMs: number = Date.now()): {
+  todayIso: string;
+  thisWeekStart: string;
+  thisWeekEnd: string;
+  nextWeekStart: string;
+  nextWeekEnd: string;
+  currentMonthValue: string;
+} {
+  const shiftedNow = new Date(refNowMs + offsetHours * 3600 * 1000);
+  const todayIso = toUtcIsoDate(shiftedNow);
+  const currentMonthValue = todayIso.slice(0, 7);
+
+  // Forex Factory weeks run Sunday through Saturday
+  const dow = shiftedNow.getUTCDay(); // 0 = Sun, 6 = Sat
+  const thisWeekSun = new Date(Date.UTC(shiftedNow.getUTCFullYear(), shiftedNow.getUTCMonth(), shiftedNow.getUTCDate() - dow));
+  const thisWeekSat = new Date(Date.UTC(thisWeekSun.getUTCFullYear(), thisWeekSun.getUTCMonth(), thisWeekSun.getUTCDate() + 6));
+  const nextWeekSun = new Date(Date.UTC(thisWeekSun.getUTCFullYear(), thisWeekSun.getUTCMonth(), thisWeekSun.getUTCDate() + 7));
+  const nextWeekSat = new Date(Date.UTC(thisWeekSun.getUTCFullYear(), thisWeekSun.getUTCMonth(), thisWeekSun.getUTCDate() + 13));
+
+  return {
+    todayIso,
+    thisWeekStart: toUtcIsoDate(thisWeekSun),
+    thisWeekEnd: toUtcIsoDate(thisWeekSat),
+    nextWeekStart: toUtcIsoDate(nextWeekSun),
+    nextWeekEnd: toUtcIsoDate(nextWeekSat),
+    currentMonthValue,
+  };
+}
+
+/**
+ * Format date and time for an event or timestamp based on UTC offset hours.
+ * Input dateStr (YYYY-MM-DD) and timeStr (HH:mm) are in UTC.
  */
 export function formatWithTimezone(
-  dateStr: string, // YYYY-MM-DD
-  timeStr: string, // HH:mm
+  dateStr: string, // YYYY-MM-DD (UTC)
+  timeStr: string, // HH:mm (UTC)
   offsetHours: number
-): { formattedTime: string; formattedDate: string; isToday: boolean } {
+): { formattedTime: string; formattedDate: string; dateIso: string; isToday: boolean; utcTimestampMs: number } {
   const parts = dateStr.split('-');
   const timeParts = timeStr.split(':');
 
   const year = parseInt(parts[0] || '2026', 10);
-  const month = parseInt(parts[1] || '07', 10) - 1;
-  const day = parseInt(parts[2] || '30', 10);
-  const hours = parseInt(timeParts[0] || '12', 10);
+  const month = parseInt(parts[1] || '01', 10) - 1;
+  const day = parseInt(parts[2] || '01', 10);
+  const hours = parseInt(timeParts[0] || '00', 10);
   const minutes = parseInt(timeParts[1] || '00', 10);
 
-  // UTC Date object
   const baseUtcMs = Date.UTC(year, month, day, hours, minutes);
   const targetMs = baseUtcMs + offsetHours * 3600 * 1000;
   const targetDate = new Date(targetMs);
@@ -41,6 +85,8 @@ export function formatWithTimezone(
   const targetMins = targetDate.getUTCMinutes().toString().padStart(2, '0');
   const formattedTime = `${targetHours}:${targetMins}`;
 
+  const dateIso = toUtcIsoDate(targetDate);
+
   const daysFr = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
   const monthsFr = ['Janv', 'Févr', 'Mars', 'Avril', 'Mai', 'Juin', 'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc'];
 
@@ -48,15 +94,15 @@ export function formatWithTimezone(
   const monthName = monthsFr[targetDate.getUTCMonth()];
   const dayNum = targetDate.getUTCDate().toString().padStart(2, '0');
 
-  const now = new Date();
+  const nowShifted = new Date(Date.now() + offsetHours * 3600 * 1000);
   const isToday =
-    targetDate.getUTCFullYear() === now.getFullYear() &&
-    targetDate.getUTCMonth() === now.getMonth() &&
-    targetDate.getUTCDate() === now.getDate();
+    targetDate.getUTCFullYear() === nowShifted.getUTCFullYear() &&
+    targetDate.getUTCMonth() === nowShifted.getUTCMonth() &&
+    targetDate.getUTCDate() === nowShifted.getUTCDate();
 
   const formattedDate = `${dayName} ${dayNum} ${monthName}${isToday ? " (Aujourd'hui)" : ''}`;
 
-  return { formattedTime, formattedDate, isToday };
+  return { formattedTime, formattedDate, dateIso, isToday, utcTimestampMs: baseUtcMs };
 }
 
 /**

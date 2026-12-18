@@ -1,95 +1,125 @@
 import { Candle, Timeframe } from '../types';
+import { getApiUrl } from '../utils/apiConfig';
 
-/**
- * Yahoo Finance Symbol Mapping for Real Exchange Data
- */
 const YAHOO_SYMBOL_MAP: Record<string, string> = {
-  // Indices
-  'USDX': 'DX-Y.NYB',
-  'DXY': 'DX-Y.NYB',
-  'NAS100': 'NQ=F',
-  'US30': 'YM=F',
-  'US500': 'ES=F',
-  'GER40': '^GDAXI',
-  'UK100': '^FTSE',
-  'JP225': '^N225',
-
-  // Commodities
+  USDX: 'DX-Y.NYB',
+  DXY: 'DX-Y.NYB',
+  NAS100: 'NQ=F',
+  US30: 'YM=F',
+  US500: 'ES=F',
+  GER40: '^GDAXI',
+  CAC40: '^FCHI',
+  UK100: '^FTSE',
+  JP225: '^N225',
+  JPN225: '^N225',
+  TSX: '^GSPTSE',
+  HSI: '^HSI',
+  RUT2000: '^RUT',
+  SX5E: '^STOXX50E',
+  SXXP: '^STOXX',
+  ASX200: '^AXJO',
+  VIX: '^VIX',
+  IBEX35: '^IBEX',
+  FTSEMIB: 'FTSEMIB.MI',
+  SMI20: '^SSMI',
+  KOSPI: '^KS11',
+  NIFTY50: '^NSEI',
   'XAU/USD': 'GC=F',
   'XAG/USD': 'SI=F',
   'WTI/USD': 'CL=F',
-
-  // Forex
-  'EUR/USD': 'EURUSD=X',
-  'GBP/USD': 'GBPUSD=X',
-  'USD/JPY': 'JPY=X',
-  'AUD/USD': 'AUDUSD=X',
-  'USD/CAD': 'CAD=X',
-
-  // Crypto
-  'BTC/USD': 'BTC-USD',
-  'ETH/USD': 'ETH-USD',
-  'SOL/USD': 'SOL-USD',
-
-  // Stocks
-  'NVDA': 'NVDA',
-  'AAPL': 'AAPL',
-  'TSLA': 'TSLA',
-  'MSFT': 'MSFT',
-  'AMZN': 'AMZN',
-  'GOOGL': 'GOOGL',
-  'META': 'META',
+  'BRENT/USD': 'BZ=F',
+  COPPER: 'HG=F',
+  PLATINUM: 'PL=F',
+  PALLADIUM: 'PA=F',
+  NATURAL_GAS: 'NG=F',
+  ALUMINUM: 'ALI=F',
+  WHEAT: 'ZW=F',
+  CORN: 'ZC=F',
+  SOYBEANS: 'ZS=F',
+  SUGAR: 'SB=F',
+  COCOA: 'CC=F',
+  COFFEE: 'KC=F',
+  URANIUM: 'URA',
+  LVMH: 'MC.PA',
 };
 
-const TIMEFRAME_MAP: Record<Timeframe, { interval: string; range: string }> = {
-  '1m': { interval: '1m', range: '1d' },
-  '5m': { interval: '5m', range: '5d' },
-  '15m': { interval: '15m', range: '5d' },
-  '1h': { interval: '60m', range: '1mo' },
-  '4h': { interval: '60m', range: '3mo' },
-  '1D': { interval: '1d', range: '1y' },
+function resolveClientYahooSymbol(symbol: string): string {
+  const upper = symbol.trim().toUpperCase();
+  if (YAHOO_SYMBOL_MAP[upper]) return YAHOO_SYMBOL_MAP[upper];
+  if (upper.includes('/')) {
+    const [base, quote] = upper.split('/');
+    const fiatSet = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'NZD', 'CHF', 'MXN', 'ZAR', 'SEK', 'NOK', 'TRY', 'PLN', 'BRL', 'INR', 'KRW', 'HKD', 'ILS', 'SGD', 'CNH']);
+    if (fiatSet.has(base) && fiatSet.has(quote)) return `${base}${quote}=X`;
+    return `${base}-${quote}`;
+  }
+  return upper;
+}
+
+const TIMEFRAME_MAP: Record<Timeframe, { interval: string; range: string; secondsPerBar: number }> = {
+  '1m': { interval: '1m', range: '1d', secondsPerBar: 60 },
+  '5m': { interval: '5m', range: '5d', secondsPerBar: 300 },
+  '15m': { interval: '15m', range: '5d', secondsPerBar: 900 },
+  '1h': { interval: '60m', range: '1mo', secondsPerBar: 3600 },
+  '4h': { interval: '60m', range: '3mo', secondsPerBar: 3600 },
+  '1D': { interval: '1d', range: '2y', secondsPerBar: 86400 },
 };
 
 /**
- * Fetch real historical candles from Yahoo Finance chart API
+ * Fetch real historical candles from Yahoo Finance public chart API (keyless & free)
  */
 export async function fetchYahooFinanceCandles(
   symbol: string,
-  timeframe: Timeframe = '15m'
+  timeframe: Timeframe = '15m',
+  beforeUnixSec?: number,
+  forceRefresh = false
 ): Promise<Candle[] | null> {
-  const yahooSymbol = YAHOO_SYMBOL_MAP[symbol] || symbol.replace('/', '').toUpperCase();
-  const { interval, range } = TIMEFRAME_MAP[timeframe] || { interval: '15m', range: '5d' };
+  try {
+    let query = `/api/public-candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}`;
+    if (beforeUnixSec && Number.isFinite(beforeUnixSec)) {
+      query += `&before=${Math.floor(beforeUnixSec)}`;
+    }
+    if (forceRefresh) {
+      query += `&refresh=1`;
+    }
+    const proxyUrl = getApiUrl(query);
+    const proxyRes = await fetch(proxyUrl, {
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(6000) : undefined,
+    });
+    if (proxyRes.ok) {
+      const json = await proxyRes.json();
+      if (Array.isArray(json?.candles) && json.candles.length > 0) {
+        return json.candles;
+      }
+    }
+  } catch {
+    // Try direct public endpoint if server proxy unavailable
+  }
 
-  const symbolsToTry = (symbol === 'USDX' || symbol === 'DXY')
-    ? [yahooSymbol, 'DX=F', '^NYICDX']
-    : [yahooSymbol];
+  const yahooSymbol = resolveClientYahooSymbol(symbol);
+  const tfConf = TIMEFRAME_MAP[timeframe] || { interval: '15m', range: '5d', secondsPerBar: 900 };
+  const symbolsToTry = symbol === 'USDX' || symbol === 'DXY' ? [yahooSymbol, 'DX=F', '^NYICDX'] : [yahooSymbol];
+
+  let queryParams = `interval=${tfConf.interval}&range=${tfConf.range}`;
+  if (beforeUnixSec && Number.isFinite(beforeUnixSec)) {
+    const period2 = Math.floor(beforeUnixSec) - 1;
+    const period1 = Math.max(0, period2 - 400 * tfConf.secondsPerBar);
+    queryParams = `interval=${tfConf.interval}&period1=${period1}&period2=${period2}`;
+  }
 
   for (const sym of symbolsToTry) {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}`;
-
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        const parsed = parseYahooResponse(await res.json(), timeframe);
-        if (parsed && parsed.length > 0) return parsed;
-      }
-      // Try proxy if direct fails
-      const corsProxyUrl = `https://corsproxy.io/?${encodeURIComponent(url)}`;
-      const proxyRes = await fetch(corsProxyUrl);
-      if (proxyRes.ok) {
-        const parsed = parseYahooResponse(await proxyRes.json(), timeframe);
-        if (parsed && parsed.length > 0) return parsed;
-      }
-    } catch {
+    for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
       try {
-        const url2 = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}`;
-        const res2 = await fetch(url2);
-        if (res2.ok) {
-          const parsed = parseYahooResponse(await res2.json(), timeframe);
-          if (parsed && parsed.length > 0) return parsed;
+        const url = `https://${host}/v8/finance/chart/${encodeURIComponent(sym)}?${queryParams}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const parsed = parseYahooResponse(await res.json(), timeframe);
+          if (parsed && parsed.length > 0) {
+            return beforeUnixSec ? parsed.filter((c) => c.time < beforeUnixSec) : parsed;
+          }
         }
       } catch {
-        // Continue to next symbol attempt
+        // Continue to next host/symbol attempt
       }
     }
   }
@@ -120,7 +150,7 @@ function parseYahooResponse(data: any, timeframe: Timeframe): Candle[] | null {
       const high = highs[i];
       const low = lows[i];
       const close = closes[i];
-      const volume = volumes[i] || 1000;
+      const volume = volumes[i] || 0;
 
       if (
         time &&
@@ -140,10 +170,10 @@ function parseYahooResponse(data: any, timeframe: Timeframe): Candle[] | null {
         candles.push({
           time,
           timeStr,
-          open: Number(open.toFixed(4)),
-          high: Number(high.toFixed(4)),
-          low: Number(low.toFixed(4)),
-          close: Number(close.toFixed(4)),
+          open: Number(open.toFixed(5)),
+          high: Number(high.toFixed(5)),
+          low: Number(low.toFixed(5)),
+          close: Number(close.toFixed(5)),
           volume: Math.round(volume),
         });
       }

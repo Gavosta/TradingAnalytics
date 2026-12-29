@@ -20,17 +20,17 @@ export const TIMEZONE_OPTIONS: TimezoneOption[] = [
   { label: 'UTC+9 (Tokyo / JST)', offsetHours: 9 },
 ];
 
-function toUtcIsoDate(d: Date): string {
-  const yr = d.getUTCFullYear();
-  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dy = String(d.getUTCDate()).padStart(2, '0');
+function toLocalIsoDate(d: Date): string {
+  const yr = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const dy = String(d.getDate()).padStart(2, '0');
   return `${yr}-${mo}-${dy}`;
 }
 
 /**
- * Compute today's date, Forex Factory week boundaries (Sun-Sat), and month in the selected UTC offset
+ * Compute today's date, Forex Factory week boundaries (Sun-Sat), and month in the device's local timezone
  */
-export function getNowPartsInOffset(offsetHours: number, refNowMs: number = Date.now()): {
+export function getNowPartsInOffset(_offsetHours?: number, refNowMs: number = Date.now()): {
   todayIso: string;
   thisWeekStart: string;
   thisWeekEnd: string;
@@ -38,35 +38,36 @@ export function getNowPartsInOffset(offsetHours: number, refNowMs: number = Date
   nextWeekEnd: string;
   currentMonthValue: string;
 } {
-  const shiftedNow = new Date(refNowMs + offsetHours * 3600 * 1000);
-  const todayIso = toUtcIsoDate(shiftedNow);
+  const localNow = new Date(refNowMs);
+  const todayIso = toLocalIsoDate(localNow);
   const currentMonthValue = todayIso.slice(0, 7);
 
-  // Forex Factory weeks run Sunday through Saturday
-  const dow = shiftedNow.getUTCDay(); // 0 = Sun, 6 = Sat
-  const thisWeekSun = new Date(Date.UTC(shiftedNow.getUTCFullYear(), shiftedNow.getUTCMonth(), shiftedNow.getUTCDate() - dow));
-  const thisWeekSat = new Date(Date.UTC(thisWeekSun.getUTCFullYear(), thisWeekSun.getUTCMonth(), thisWeekSun.getUTCDate() + 6));
-  const nextWeekSun = new Date(Date.UTC(thisWeekSun.getUTCFullYear(), thisWeekSun.getUTCMonth(), thisWeekSun.getUTCDate() + 7));
-  const nextWeekSat = new Date(Date.UTC(thisWeekSun.getUTCFullYear(), thisWeekSun.getUTCMonth(), thisWeekSun.getUTCDate() + 13));
+  // Forex Factory weeks run Sunday through Saturday in device local date
+  const dow = localNow.getDay(); // 0 = Sun, 6 = Sat
+  const thisWeekSun = new Date(localNow.getFullYear(), localNow.getMonth(), localNow.getDate() - dow);
+  const thisWeekSat = new Date(thisWeekSun.getFullYear(), thisWeekSun.getMonth(), thisWeekSun.getDate() + 6);
+  const nextWeekSun = new Date(thisWeekSun.getFullYear(), thisWeekSun.getMonth(), thisWeekSun.getDate() + 7);
+  const nextWeekSat = new Date(thisWeekSun.getFullYear(), thisWeekSun.getMonth(), thisWeekSun.getDate() + 13);
 
   return {
     todayIso,
-    thisWeekStart: toUtcIsoDate(thisWeekSun),
-    thisWeekEnd: toUtcIsoDate(thisWeekSat),
-    nextWeekStart: toUtcIsoDate(nextWeekSun),
-    nextWeekEnd: toUtcIsoDate(nextWeekSat),
+    thisWeekStart: toLocalIsoDate(thisWeekSun),
+    thisWeekEnd: toLocalIsoDate(thisWeekSat),
+    nextWeekStart: toLocalIsoDate(nextWeekSun),
+    nextWeekEnd: toLocalIsoDate(nextWeekSat),
     currentMonthValue,
   };
 }
 
 /**
- * Format date and time for an event or timestamp based on UTC offset hours.
+ * Format date and time for an event using the device's actual local timezone (DST-accurate for the event date).
  * Input dateStr (YYYY-MM-DD) and timeStr (HH:mm) are in UTC.
  */
 export function formatWithTimezone(
   dateStr: string, // YYYY-MM-DD (UTC)
   timeStr: string, // HH:mm (UTC)
-  offsetHours: number
+  _offsetHours?: number,
+  language: 'fr' | 'en' = 'fr'
 ): { formattedTime: string; formattedDate: string; dateIso: string; isToday: boolean; utcTimestampMs: number } {
   const parts = dateStr.split('-');
   const timeParts = timeStr.split(':');
@@ -78,51 +79,53 @@ export function formatWithTimezone(
   const minutes = parseInt(timeParts[1] || '00', 10);
 
   const baseUtcMs = Date.UTC(year, month, day, hours, minutes);
-  const targetMs = baseUtcMs + offsetHours * 3600 * 1000;
-  const targetDate = new Date(targetMs);
+  const localDate = new Date(baseUtcMs);
 
-  const targetHours = targetDate.getUTCHours().toString().padStart(2, '0');
-  const targetMins = targetDate.getUTCMinutes().toString().padStart(2, '0');
+  const targetHours = localDate.getHours().toString().padStart(2, '0');
+  const targetMins = localDate.getMinutes().toString().padStart(2, '0');
   const formattedTime = `${targetHours}:${targetMins}`;
 
-  const dateIso = toUtcIsoDate(targetDate);
+  const dateIso = toLocalIsoDate(localDate);
 
   const daysFr = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
   const monthsFr = ['Janv', 'Févr', 'Mars', 'Avril', 'Mai', 'Juin', 'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc'];
+  const daysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  const dayName = daysFr[targetDate.getUTCDay()];
-  const monthName = monthsFr[targetDate.getUTCMonth()];
-  const dayNum = targetDate.getUTCDate().toString().padStart(2, '0');
+  const dayName = (language === 'en' ? daysEn : daysFr)[localDate.getDay()];
+  const monthName = (language === 'en' ? monthsEn : monthsFr)[localDate.getMonth()];
+  const dayNum = localDate.getDate().toString().padStart(2, '0');
 
-  const nowShifted = new Date(Date.now() + offsetHours * 3600 * 1000);
+  const nowLocal = new Date();
   const isToday =
-    targetDate.getUTCFullYear() === nowShifted.getUTCFullYear() &&
-    targetDate.getUTCMonth() === nowShifted.getUTCMonth() &&
-    targetDate.getUTCDate() === nowShifted.getUTCDate();
+    localDate.getFullYear() === nowLocal.getFullYear() &&
+    localDate.getMonth() === nowLocal.getMonth() &&
+    localDate.getDate() === nowLocal.getDate();
 
-  const formattedDate = `${dayName} ${dayNum} ${monthName}${isToday ? " (Aujourd'hui)" : ''}`;
+  const todayTag = language === 'en' ? ' (Today)' : " (Aujourd'hui)";
+  const formattedDate = `${dayName} ${dayNum} ${monthName}${isToday ? todayTag : ''}`;
 
   return { formattedTime, formattedDate, dateIso, isToday, utcTimestampMs: baseUtcMs };
 }
 
 /**
- * Format unix timestamp (in seconds) to localized date & time
+ * Format unix timestamp (in seconds) to device local date & time (DST-accurate)
  */
 export function formatUnixTimestampWithOffset(
   unixTimeSeconds: number,
-  offsetHours: number
+  _offsetHours?: number,
+  language: 'fr' | 'en' = 'fr'
 ): { timeStr: string; dateStr: string } {
-  const targetMs = unixTimeSeconds * 1000 + offsetHours * 3600 * 1000;
-  const date = new Date(targetMs);
+  const date = new Date(unixTimeSeconds * 1000);
 
-  const hours = date.getUTCHours().toString().padStart(2, '0');
-  const minutes = date.getUTCMinutes().toString().padStart(2, '0');
-  const seconds = date.getUTCSeconds().toString().padStart(2, '0');
+  const hours = date.getHours().toString().padStart(2, '0');
+  const minutes = date.getMinutes().toString().padStart(2, '0');
 
   const timeStr = `${hours}:${minutes}`;
 
   const monthsFr = ['Janv', 'Févr', 'Mars', 'Avril', 'Mai', 'Juin', 'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc'];
-  const dateStr = `${date.getUTCDate()} ${monthsFr[date.getUTCMonth()]}`;
+  const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dateStr = `${date.getDate()} ${(language === 'en' ? monthsEn : monthsFr)[date.getMonth()]}`;
 
   return { timeStr, dateStr };
 }
@@ -133,7 +136,7 @@ export function formatUnixTimestampWithOffset(
 export function parseNewsTimestampToMs(rawTimeStr: string): number {
   if (!rawTimeStr) return 0;
 
-  // Format 1: YYYYMMDDTHHMMSS (e.g. 20260823T143000)
+  // Format 1: YYYYMMDDTHHMMSS (e.g. 20260823T143000) — treated as UTC
   if (rawTimeStr.length >= 15 && rawTimeStr.includes('T') && !rawTimeStr.includes('-')) {
     const parts = rawTimeStr.split('T');
     const datePart = parts[0];
@@ -147,7 +150,7 @@ export function parseNewsTimestampToMs(rawTimeStr: string): number {
     return Date.UTC(year, month, day, hours, minutes, seconds);
   }
 
-  // Format 2: YYYYMMDDHHMMSS (14 digits)
+  // Format 2: YYYYMMDDHHMMSS (14 digits) — treated as UTC
   if (/^\d{14}$/.test(rawTimeStr)) {
     const year = parseInt(rawTimeStr.substring(0, 4), 10) || 2026;
     const month = (parseInt(rawTimeStr.substring(4, 6), 10) || 1) - 1;
@@ -158,7 +161,7 @@ export function parseNewsTimestampToMs(rawTimeStr: string): number {
     return Date.UTC(year, month, day, hours, minutes, seconds);
   }
 
-  // Format 3: Standard ISO or Date-compatible string
+  // Format 3: Standard ISO or Date-compatible string (preserves embedded timezone offsets / Z)
   const d = new Date(rawTimeStr);
   if (!isNaN(d.getTime())) {
     return d.getTime();
@@ -168,47 +171,54 @@ export function parseNewsTimestampToMs(rawTimeStr: string): number {
 }
 
 /**
- * Format financial news published string (YYYYMMDDTHHMMSS) or ISO string with offset
+ * Format financial news published string (YYYYMMDDTHHMMSS) or ISO string using the device's local timezone (DST-accurate)
  */
 export function formatNewsTimeWithOffset(
   rawTimeStr: string,
-  offsetHours: number
+  _offsetHours?: number,
+  language: 'fr' | 'en' = 'fr'
 ): { timeDisplay: string; dateDisplay: string; relativeDisplay: string; timestampMs: number } {
   if (!rawTimeStr) return { timeDisplay: '', dateDisplay: '', relativeDisplay: '', timestampMs: 0 };
 
   const timestampMs = parseNewsTimestampToMs(rawTimeStr);
-  let targetDate: Date;
+  const localDate = timestampMs > 0 ? new Date(timestampMs) : new Date();
 
-  if (timestampMs > 0) {
-    const targetMs = timestampMs + offsetHours * 3600 * 1000;
-    targetDate = new Date(targetMs);
-  } else {
-    targetDate = new Date();
-  }
-
-  const targetHours = targetDate.getUTCHours().toString().padStart(2, '0');
-  const targetMins = targetDate.getUTCMinutes().toString().padStart(2, '0');
+  const targetHours = localDate.getHours().toString().padStart(2, '0');
+  const targetMins = localDate.getMinutes().toString().padStart(2, '0');
   const timeDisplay = `${targetHours}:${targetMins}`;
 
   const monthsFr = ['Janv', 'Févr', 'Mars', 'Avril', 'Mai', 'Juin', 'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc'];
-  const dateDisplay = `${targetDate.getUTCDate()} ${monthsFr[targetDate.getUTCMonth()]}`;
+  const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dateDisplay = `${localDate.getDate()} ${(language === 'en' ? monthsEn : monthsFr)[localDate.getMonth()]}`;
 
-  // Relative time display
+  // Relative time display (handles both past articles and upcoming scheduled announcements)
   const nowMs = Date.now();
-  const diffSec = Math.max(0, Math.floor((nowMs - (timestampMs || nowMs)) / 1000));
+  const deltaSec = Math.floor((nowMs - (timestampMs || nowMs)) / 1000);
   let relativeDisplay = '';
 
-  if (diffSec < 60) {
-    relativeDisplay = "À l'instant";
-  } else if (diffSec < 3600) {
-    const mins = Math.floor(diffSec / 60);
-    relativeDisplay = `Il y a ${mins} min`;
-  } else if (diffSec < 86400) {
-    const hrs = Math.floor(diffSec / 3600);
-    relativeDisplay = `Il y a ${hrs}h`;
+  if (deltaSec < -60) {
+    const absSec = Math.abs(deltaSec);
+    if (absSec < 3600) {
+      const mins = Math.ceil(absSec / 60);
+      relativeDisplay = language === 'en' ? `In ${mins}m` : `Dans ${mins} min`;
+    } else if (absSec < 86400) {
+      const hrs = Math.round(absSec / 3600);
+      relativeDisplay = language === 'en' ? `In ${hrs}h` : `Dans ${hrs}h`;
+    } else {
+      const days = Math.round(absSec / 86400);
+      relativeDisplay = language === 'en' ? `In ${days}d` : `Dans ${days}j`;
+    }
+  } else if (deltaSec < 60) {
+    relativeDisplay = language === 'en' ? 'Just now' : "À l'instant";
+  } else if (deltaSec < 3600) {
+    const mins = Math.floor(deltaSec / 60);
+    relativeDisplay = language === 'en' ? `${mins}m ago` : `Il y a ${mins} min`;
+  } else if (deltaSec < 86400) {
+    const hrs = Math.floor(deltaSec / 3600);
+    relativeDisplay = language === 'en' ? `${hrs}h ago` : `Il y a ${hrs}h`;
   } else {
-    const days = Math.floor(diffSec / 86400);
-    relativeDisplay = `Il y a ${days}j`;
+    const days = Math.floor(deltaSec / 86400);
+    relativeDisplay = language === 'en' ? `${days}d ago` : `Il y a ${days}j`;
   }
 
   return { timeDisplay, dateDisplay, relativeDisplay, timestampMs };

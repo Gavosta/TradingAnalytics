@@ -18,6 +18,7 @@ import {
   FolderOpen,
   ToggleLeft,
   ToggleRight,
+  LogOut,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -27,26 +28,27 @@ import {
   DriveBackupFileInfo,
   formatBytes,
 } from '../services/googleDriveBackup';
+import { User } from '../services/firebase';
 
 export type DriveSyncState = 'idle' | 'saving' | 'saved' | 'restoring' | 'error' | 'expired';
 
 interface GoogleDriveBackupModalProps {
   isOpen: boolean;
   onClose: () => void;
+  currentUser: User | null;
   isConnected: boolean;
   autoBackupEnabled: boolean;
   onToggleAutoBackup: (enabled: boolean) => void;
   driveStatus: DriveSyncState;
   driveError: string | null;
   lastBackupAt: Date | null;
-  lastBackupEmail?: string;
   fileInfo: DriveBackupFileInfo | null;
   currentCounts: DriveBackupCounts;
   onConnect: () => Promise<void>;
   onBackupNow: () => Promise<void>;
   onRestoreNow: () => Promise<void>;
   onDeleteBackup: () => Promise<void>;
-  onDisconnect: () => void;
+  onSignOut: () => Promise<void>;
 }
 
 type ConfirmAction = null | 'overwrite' | 'restore' | 'delete';
@@ -54,20 +56,20 @@ type ConfirmAction = null | 'overwrite' | 'restore' | 'delete';
 export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
   isOpen,
   onClose,
+  currentUser,
   isConnected,
   autoBackupEnabled,
   onToggleAutoBackup,
   driveStatus,
   driveError,
   lastBackupAt,
-  lastBackupEmail,
   fileInfo,
   currentCounts,
   onConnect,
   onBackupNow,
   onRestoreNow,
   onDeleteBackup,
-  onDisconnect,
+  onSignOut,
 }) => {
   const { language } = useLanguage();
   const isFr = language === 'fr';
@@ -86,8 +88,8 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
       await onConnect();
       setLocalSuccess(
         isFr
-          ? 'Google Drive connecté ! La sauvegarde automatique est prête.'
-          : 'Google Drive connected! Auto-backup is ready.'
+          ? 'Google Drive reconnecté !'
+          : 'Google Drive reconnected!'
       );
     } catch {
       // error is displayed via driveError
@@ -106,8 +108,8 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
       await onBackupNow();
       setLocalSuccess(
         isFr
-          ? 'Sauvegarde complète enregistrée sur Google Drive !'
-          : 'Full backup saved to Google Drive!'
+          ? 'Base de données créée et enregistrée sur Google Drive !'
+          : 'Database file created and saved to Google Drive!'
       );
     } catch {
       // displayed via driveError
@@ -125,22 +127,22 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
         await onBackupNow();
         setLocalSuccess(
           isFr
-            ? 'Sauvegarde Google Drive mise à jour avec succès !'
-            : 'Google Drive backup updated successfully!'
+            ? 'Données mises à jour sur Google Drive !'
+            : 'Data updated on Google Drive!'
         );
       } else if (action === 'restore') {
         await onRestoreNow();
         setLocalSuccess(
           isFr
-            ? 'Toutes vos données ont été restaurées depuis Google Drive !'
-            : 'All your data has been restored from Google Drive!'
+            ? 'Données rechargées depuis Google Drive !'
+            : 'Data reloaded from Google Drive!'
         );
       } else if (action === 'delete') {
         await onDeleteBackup();
         setLocalSuccess(
           isFr
-            ? 'Fichier de sauvegarde supprimé de Google Drive.'
-            : 'Backup file deleted from Google Drive.'
+            ? 'Fichier supprimé de Google Drive.'
+            : 'File deleted from Google Drive.'
         );
       }
     } catch {
@@ -159,33 +161,27 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-100 flex flex-wrap items-center gap-1.5">
-                <span>{isFr ? 'Sauvegarde Google Drive' : 'Google Drive Backup'}</span>
+                <span>{isFr ? 'Compte & Google Drive' : 'Account & Google Drive'}</span>
                 <span
                   className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase border ${
                     isConnected
                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                      : driveStatus === 'expired'
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                      : 'bg-amber-500/20 text-amber-300 border-amber-500/35'
                   }`}
                 >
                   {isConnected
                     ? isFr
-                      ? 'Connecté'
-                      : 'Connected'
-                    : driveStatus === 'expired'
-                    ? isFr
-                      ? 'Expiré'
-                      : 'Expired'
+                      ? 'Drive Actif'
+                      : 'Drive Active'
                     : isFr
-                    ? 'Inactif'
-                    : 'Disconnected'}
+                    ? 'Expiré'
+                    : 'Expired'}
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
                 {isFr
-                  ? 'Sauvegarde automatique & manuelle dans votre Drive personnel'
-                  : 'Automatic & manual backup to your personal Google Drive'}
+                  ? 'Base de données unique stockée dans votre Google Drive'
+                  : 'Sole database stored in your Google Drive'}
               </p>
             </div>
           </div>
@@ -201,6 +197,23 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
 
         {/* Body */}
         <div className="p-4 sm:p-6 space-y-4">
+          {/* Connected Google User Card */}
+          {currentUser && (
+            <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-cyan-500 to-emerald-400 flex items-center justify-center text-slate-950 font-black text-base shrink-0">
+                {(currentUser.displayName || currentUser.email || 'G')[0].toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-bold text-slate-100 text-sm truncate">
+                  {currentUser.displayName || (isFr ? 'Compte Google' : 'Google Account')}
+                </div>
+                <div className="text-xs text-slate-400 font-mono truncate">
+                  {currentUser.email}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Status messages */}
           {driveError && (
             <div className="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-start gap-2">
@@ -229,8 +242,8 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                         : `Update '${BACKUP_FILE_NAME}' on Google Drive?`
                       : confirmAction === 'restore'
                       ? isFr
-                        ? 'Restaurer et remplacer les données locales ?'
-                        : 'Restore and replace local data?'
+                        ? 'Recharger depuis Google Drive ?'
+                        : 'Reload from Google Drive?'
                       : isFr
                       ? `Supprimer '${BACKUP_FILE_NAME}' de Google Drive ?`
                       : `Delete '${BACKUP_FILE_NAME}' from Google Drive?`}
@@ -238,23 +251,23 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   <p className="text-slate-300 leading-relaxed">
                     {confirmAction === 'overwrite'
                       ? isFr
-                        ? `La sauvegarde existante sera remplacée par vos données actuelles (${currentCounts.journalEntries} trades, ${currentCounts.photos} photos, ${currentCounts.portfolioStocks} positions, ${currentCounts.favorites} favoris et toutes vos préférences/suppressions).`
-                        : `The existing backup will be overwritten with your current data (${currentCounts.journalEntries} trades, ${currentCounts.photos} photos, ${currentCounts.portfolioStocks} positions, ${currentCounts.favorites} favorites, and all preferences/deletions).`
+                        ? `Le fichier existant sera mis à jour avec votre état actuel (${currentCounts.journalEntries} trades, ${currentCounts.photos} photos, ${currentCounts.portfolioStocks} positions, ${currentCounts.favorites} favoris).`
+                        : `The existing file will be overwritten with your current state (${currentCounts.journalEntries} trades, ${currentCounts.photos} photos, ${currentCounts.portfolioStocks} holdings, ${currentCounts.favorites} favorites).`
                       : confirmAction === 'restore'
                       ? isFr
-                        ? `Vos données actuelles seront remplacées par le contenu du fichier Google Drive${
+                        ? `Votre affichage actuel sera remplacé par le contenu du fichier Google Drive${
                             fileInfo?.modifiedTime
                               ? ` du ${new Date(fileInfo.modifiedTime).toLocaleString('fr-FR')}`
                               : ''
                           }.`
-                        : `Your current local data will be replaced with the Google Drive backup${
+                        : `Your current view will be replaced with the Google Drive file${
                             fileInfo?.modifiedTime
                               ? ` from ${new Date(fileInfo.modifiedTime).toLocaleString('en-US')}`
                               : ''
                           }.`
                       : isFr
-                      ? 'Cette action supprimera définitivement votre fichier de sauvegarde sur Google Drive. Vos données locales dans l’application ne seront pas effacées.'
-                      : 'This will permanently delete the backup file from your Google Drive. Your local app data will remain intact.'}
+                      ? 'Cette action supprimera définitivement votre fichier de données sur Google Drive et réinitialisera votre session en cours.'
+                      : 'This will permanently delete the data file from your Google Drive and clear the current session.'}
                   </p>
                 </div>
               </div>
@@ -280,15 +293,15 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                 >
                   {confirmAction === 'delete'
                     ? isFr
-                      ? 'Supprimer'
-                      : 'Delete'
+                      ? 'Supprimer définitivement'
+                      : 'Delete Permanently'
                     : confirmAction === 'restore'
                     ? isFr
-                      ? 'Confirmer la restauration'
-                      : 'Confirm Restore'
+                      ? 'Confirmer'
+                      : 'Confirm'
                     : isFr
-                    ? 'Confirmer la sauvegarde'
-                    : 'Confirm Backup'}
+                    ? 'Confirmer la mise à jour'
+                    : 'Confirm Update'}
                 </button>
               </div>
             </div>
@@ -296,10 +309,10 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
 
           {/* Live Data Scope Summary */}
           <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-xs gap-2">
               <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                <FolderOpen className="w-4 h-4 text-cyan-400" />
-                {isFr ? 'Contenu inclus dans la sauvegarde' : 'Included in Backup'}
+                <FolderOpen className="w-4 h-4 text-cyan-400 shrink-0" />
+                {isFr ? 'Contenu synchronisé' : 'Synced Content'}
               </span>
               <span className="text-[10px] font-mono text-slate-400 truncate max-w-[180px]">
                 {BACKUP_FOLDER_NAME}
@@ -310,12 +323,12 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
               <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-200">
                 <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="font-mono font-bold">{currentCounts.journalEntries}</span>
-                <span className="text-slate-400 truncate">{isFr ? 'trades' : 'trades'}</span>
+                <span className="text-slate-400 truncate">trades</span>
               </div>
               <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-200">
                 <ImageIcon className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                 <span className="font-mono font-bold">{currentCounts.photos}</span>
-                <span className="text-slate-400 truncate">{isFr ? 'photos' : 'photos'}</span>
+                <span className="text-slate-400 truncate">photos</span>
               </div>
               <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-200">
                 <Briefcase className="w-3.5 h-3.5 text-teal-400 shrink-0" />
@@ -337,94 +350,43 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                 <span className="truncate">{isFr ? 'Préférences' : 'Settings'}</span>
               </div>
             </div>
-
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              {isFr
-                ? 'Inclut tous les ajouts, modifications, suppressions, photos du journal, préférences, sélections, filtres, favoris et check-list fiscale.'
-                : 'Includes all additions, edits, deletions, journal photos, preferences, selections, filters, favorites, and tax checklist.'}
-            </p>
           </div>
 
           {!isConnected ? (
-            /* Not connected state with Official-Style Sign in with Google button */
-            <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl space-y-3 text-center">
-              <p className="text-xs text-slate-300 leading-relaxed">
-                {driveStatus === 'expired'
-                  ? isFr
-                    ? 'Votre session Google Drive doit être reconnectée pour reprendre la sauvegarde automatique.'
-                    : 'Please reconnect Google Drive to resume automatic backups.'
-                  : isFr
-                  ? 'Connectez votre compte Google pour sauvegarder automatiquement toutes vos données dans un dossier privé de votre Google Drive (uniquement les fichiers créés par cette application).'
-                  : 'Connect your Google account to automatically back up all your data to a dedicated folder in your Google Drive (app-created files only).'}
-              </p>
-
-              <button
-                type="button"
-                onClick={handleConnectClick}
-                disabled={isBusy}
-                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs flex items-center justify-center gap-2.5 transition-all shadow-lg border border-slate-300 disabled:opacity-60"
-              >
-                {isConnecting ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-slate-900" />
-                ) : (
-                  <svg
-                    version="1.1"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 48 48"
-                    className="w-4 h-4 shrink-0"
-                  >
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                  </svg>
-                )}
-                <span>
-                  {isFr
-                    ? 'Sign in with Google — Activer Google Drive'
-                    : 'Sign in with Google — Enable Drive Backup'}
-                </span>
-              </button>
-
-              {lastBackupAt && (
-                <p className="text-[11px] text-slate-400 font-mono">
-                  {isFr ? 'Dernière sauvegarde connue :' : 'Last known backup:'}{' '}
-                  {lastBackupAt.toLocaleString(isFr ? 'fr-FR' : 'en-US')}
-                </p>
+            <button
+              type="button"
+              onClick={handleConnectClick}
+              disabled={isBusy}
+              className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs flex items-center justify-center gap-2.5 transition-all shadow-lg border border-slate-300 disabled:opacity-60"
+            >
+              {isConnecting ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-slate-900" />
+              ) : (
+                <HardDrive className="w-4 h-4 text-emerald-600" />
               )}
-            </div>
+              <span>
+                {isFr ? 'Reconnecter Google Drive' : 'Reconnect Google Drive'}
+              </span>
+            </button>
           ) : (
-            /* Connected state */
             <div className="space-y-3">
-              {/* Auto-backup toggle */}
+              {/* Auto-sync toggle */}
               <div className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl gap-3">
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-100">
-                    {isFr ? 'Sauvegarde automatique' : 'Automatic Backup'}
+                    {isFr ? 'Synchronisation automatique' : 'Automatic Sync'}
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {isFr
-                      ? 'Enregistre automatiquement après chaque ajout, modification, suppression ou photo'
-                      : 'Saves automatically after every add, edit, deletion, or photo'}
+                      ? 'Enregistre automatiquement chaque modification dans Google Drive'
+                      : 'Automatically saves every change to Google Drive'}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onToggleAutoBackup(!autoBackupEnabled)}
-                  className="shrink-0 text-emerald-400 hover:opacity-80 transition-opacity"
-                  aria-label={isFr ? 'Basculer sauvegarde automatique' : 'Toggle automatic backup'}
+                  className="shrink-0 hover:opacity-80 transition-opacity"
+                  aria-label={isFr ? 'Basculer synchronisation automatique' : 'Toggle automatic sync'}
                 >
                   {autoBackupEnabled ? (
                     <ToggleRight className="w-8 h-8 text-emerald-400" />
@@ -434,19 +396,19 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                 </button>
               </div>
 
-              {/* Last backup file metadata */}
+              {/* File metadata */}
               <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400 flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                    {isFr ? 'Dernière sauvegarde :' : 'Last backup:'}
+                    {isFr ? 'Dernière synchro Drive :' : 'Last Drive sync:'}
                   </span>
                   <span className="font-mono text-slate-200">
                     {lastBackupAt
                       ? lastBackupAt.toLocaleString(isFr ? 'fr-FR' : 'en-US')
                       : isFr
-                      ? 'Aucune encore'
-                      : 'None yet'}
+                      ? 'Pas encore enregistré'
+                      : 'Not saved yet'}
                   </span>
                 </div>
                 {fileInfo && (
@@ -455,12 +417,9 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                     <span className="shrink-0">{formatBytes(fileInfo.sizeBytes)}</span>
                   </div>
                 )}
-                {lastBackupEmail && (
-                  <div className="text-[11px] text-slate-500 font-mono truncate">{lastBackupEmail}</div>
-                )}
               </div>
 
-              {/* Primary Save / Backup Now button */}
+              {/* Primary Save button */}
               <button
                 type="button"
                 onClick={handleSaveClick}
@@ -475,15 +434,15 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                 <span>
                   {driveStatus === 'saving'
                     ? isFr
-                      ? 'Sauvegarde en cours...'
-                      : 'Saving backup...'
+                      ? 'Enregistrement...'
+                      : 'Saving...'
                     : isFr
-                    ? 'Sauvegarder maintenant sur Google Drive'
+                    ? 'Enregistrer maintenant sur Google Drive'
                     : 'Save Now to Google Drive'}
                 </span>
               </button>
 
-              {/* Restore & Delete actions */}
+              {/* Reload & Delete actions */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -499,7 +458,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   ) : (
                     <Download className="w-3.5 h-3.5" />
                   )}
-                  <span>{isFr ? 'Restaurer' : 'Restore'}</span>
+                  <span>{isFr ? 'Recharger Drive' : 'Reload Drive'}</span>
                 </button>
 
                 <button
@@ -512,20 +471,29 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   className="py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-40"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>{isFr ? 'Supprimer sauvegarde' : 'Delete Backup'}</span>
+                  <span>{isFr ? 'Supprimer fichier' : 'Delete File'}</span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={onDisconnect}
-                disabled={isBusy}
-                className="w-full py-1.5 text-[11px] font-semibold text-slate-400 hover:text-slate-200 transition-colors"
-              >
-                {isFr ? 'Déconnecter Google Drive de cette session' : 'Disconnect Google Drive from this session'}
-              </button>
             </div>
           )}
+
+          {/* Sign Out */}
+          <button
+            type="button"
+            onClick={async () => {
+              onClose();
+              await onSignOut();
+            }}
+            disabled={isBusy}
+            className="w-full py-2.5 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs flex items-center justify-center gap-2 transition-all"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>
+              {isFr
+                ? 'Se déconnecter de Google Drive'
+                : 'Sign out from Google Drive'}
+            </span>
+          </button>
         </div>
       </div>
     </div>

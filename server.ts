@@ -1,6 +1,7 @@
 import express from "express";
 import http from "http";
 import path from "path";
+import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
@@ -59,9 +60,22 @@ app.get("/api/health", (_req, res) => {
 });
 
 // Cache for live economic calendar (Forex Factory + TradingView live actuals)
+const FF_DISK_CACHE_PATH = "/tmp/ff_calendar_cache.json";
 let cachedFFEvents: any[] | null = null;
 let lastFFFetchTime = 0;
 let ffCooldownUntil = 0;
+
+try {
+  if (fs.existsSync(FF_DISK_CACHE_PATH)) {
+    const raw = JSON.parse(fs.readFileSync(FF_DISK_CACHE_PATH, "utf8"));
+    if (Array.isArray(raw?.events) && raw.events.length > 0 && Date.now() - Number(raw.savedAt || 0) < 48 * 3600_000) {
+      cachedFFEvents = raw.events;
+      lastFFFetchTime = Number(raw.savedAt || 0);
+    }
+  }
+} catch {
+  // ignore corrupted disk cache
+}
 
 let cachedTVEvents: any[] | null = null;
 let lastTVFetchTime = 0;
@@ -131,7 +145,7 @@ app.get("/api/economic-calendar", async (req, res) => {
   const now = Date.now();
   const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
 
-  if (!forceRefresh && cachedMergedCalendar && now - lastMergedTime < 60_000 && cachedMergedCalendar.events.length > 0) {
+  if (!forceRefresh && cachedMergedCalendar && now - lastMergedTime < 20_000 && cachedMergedCalendar.events.length > 0) {
     return res.json({
       source: cachedMergedCalendar.source,
       syncedAt: cachedMergedCalendar.syncedAt,
@@ -139,16 +153,22 @@ app.get("/api/economic-calendar", async (req, res) => {
     });
   }
 
-  // 1. Fetch official Forex Factory weekly JSON from FairEconomy (strictly rate-limited: refresh at most every 15 mins unless cooldown expired)
-  if ((!cachedFFEvents || now - lastFFFetchTime >= 15 * 60_000) && now >= ffCooldownUntil) {
+  // 1. Fetch official Forex Factory weekly JSON from FairEconomy (refresh every 15m auto, or 5m on explicit refresh unless rate-limited)
+  const ffStaleThreshold = forceRefresh ? 5 * 60_000 : 15 * 60_000;
+  if ((!cachedFFEvents || now - lastFFFetchTime >= ffStaleThreshold) && now >= ffCooldownUntil) {
     const ffUrls = [
       "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
       "https://nfs.faireconomy.media/ff_calendar_nextweek.json",
     ];
     const combinedFF: any[] = [];
     let rateLimited = false;
+    let retryAfterMs = 5 * 60_000;
 
-    for (const url of ffUrls) {
+    for (let i = 0; i < ffUrls.length; i++) {
+      const url = ffUrls[i];
+      if (i > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
       try {
         const fetchRes = await fetch(url, {
           headers: {
@@ -159,6 +179,10 @@ app.get("/api/economic-calendar", async (req, res) => {
         });
         if (fetchRes.status === 429) {
           rateLimited = true;
+          const retryHeader = Number(fetchRes.headers.get("retry-after"));
+          if (!Number.isNaN(retryHeader) && retryHeader > 0) {
+            retryAfterMs = Math.min(retryHeader * 1000, 15 * 60_000);
+          }
           break;
         }
         if (fetchRes.ok) {
@@ -176,12 +200,17 @@ app.get("/api/economic-calendar", async (req, res) => {
     }
 
     if (rateLimited) {
-      ffCooldownUntil = now + 5 * 60_000;
+      ffCooldownUntil = now + retryAfterMs;
     }
 
     if (combinedFF.length > 0) {
       cachedFFEvents = combinedFF;
       lastFFFetchTime = now;
+      try {
+        fs.writeFileSync(FF_DISK_CACHE_PATH, JSON.stringify({ savedAt: now, events: combinedFF }));
+      } catch {
+        // ignore disk write issues
+      }
     }
   }
 
@@ -275,6 +304,13 @@ app.get("/api/economic-calendar", async (req, res) => {
   }
 
   if (mergedEvents.length > 0) {
+    mergedEvents = mergedEvents
+      .map((evt) => {
+        const dt = new Date(evt.date);
+        if (Number.isNaN(dt.getTime())) return null;
+        return { ...evt, date: dt.toISOString() };
+      })
+      .filter(Boolean);
     mergedEvents.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
     const syncedAt = new Date().toISOString();
     cachedMergedCalendar = { source: sourceLabel, syncedAt, events: mergedEvents };
@@ -293,7 +329,7 @@ app.get("/api/economic-calendar", async (req, res) => {
 const publicCandlesCache = new Map<string, { data: any[]; provider: string; timestamp: number }>();
 const publicQuotesCache = new Map<string, { data: any; timestamp: number }>();
 let fxRatesCache: { rates: Record<string, number>; source: string; updatedAt: string; timestamp: number } | null = null;
-let liveNewsCache: { items: any[]; syncedAt: string; timestamp: number } | null = null;
+const liveNewsCacheByLang: Record<string, { items: any[]; syncedAt: string; timestamp: number }> = {};
 
 const SERVER_YAHOO_SYMBOL_MAP: Record<string, string> = {
   // Indices
@@ -651,21 +687,103 @@ function detectNewsTickers(text: string): string[] {
   return matched.length > 0 ? matched : ["MARKET"];
 }
 
-// Live Financial RSS News Aggregation Endpoint
+function extractXmlImage(block: string): string | null {
+  const candidates: string[] = [];
+
+  // 1. media:content / media:thumbnail url attributes
+  const mediaMatches = block.matchAll(/<media:(?:content|thumbnail)\b[^>]*\burl=["']([^"']+)["'][^>]*>/gi);
+  for (const m of mediaMatches) {
+    if (m[1]) candidates.push(m[1]);
+  }
+
+  // 2. enclosure url attribute (prefer image types)
+  const encMatches = block.matchAll(/<enclosure\b([^>]*)>/gi);
+  for (const m of encMatches) {
+    const attrs = m[1] || "";
+    const urlMatch = attrs.match(/\burl=["']([^"']+)["']/i);
+    if (!urlMatch?.[1]) continue;
+    const typeMatch = attrs.match(/\btype=["']([^"']+)["']/i);
+    const isImg =
+      (typeMatch && /^image\//i.test(typeMatch[1])) ||
+      /\.(jpe?g|png|webp|avif)(\?|$)/i.test(urlMatch[1]);
+    if (isImg) candidates.push(urlMatch[1]);
+  }
+
+  // 3. <img> inside description or content:encoded (raw or HTML-escaped)
+  const decodedBlock = block
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'");
+  const imgMatches = decodedBlock.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi);
+  for (const m of imgMatches) {
+    if (m[1]) candidates.push(m[1]);
+  }
+
+  for (const raw of candidates) {
+    let url = raw.replace(/&amp;/g, "&").trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    // Skip known hotlink-blocked or tiny tracker pixels
+    if (/content-media\.investing\.com/i.test(url)) continue;
+    if (/(pixel|tracker|spacer|1x1|feedburner|doubleclick)/i.test(url)) continue;
+    // Upgrade HTTP to HTTPS if possible for mixed-content safety
+    if (url.startsWith("http://")) url = url.replace(/^http:\/\//i, "https://");
+    // Upgrade BBC small thumbnails to crisp 800px images
+    if (/ichef\.bbci\.co\.uk\/ace\/standard\/240\//i.test(url)) {
+      url = url.replace(/\/ace\/standard\/240\//i, "/ace/standard/800/");
+    }
+    return url;
+  }
+
+  return null;
+}
+
+function parseRssDate(raw: string): Date {
+  const s = (raw || "").trim();
+  if (!s) return new Date(NaN);
+  // Treat timezone-less "YYYY-MM-DD HH:mm:ss" as UTC
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(s)) {
+    return new Date(`${s.replace(" ", "T")}Z`);
+  }
+  return new Date(s);
+}
+
+// Live Financial RSS News Aggregation Endpoint (Language-aware: FR / EN)
 app.get("/api/news", async (req, res) => {
   const tickersQuery = String(req.query.tickers || "").trim();
   const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+  const lang = String(req.query.lang || "fr").toLowerCase().startsWith("en") ? "en" : "fr";
   const now = Date.now();
-  if (!forceRefresh && !tickersQuery && liveNewsCache && now - liveNewsCache.timestamp < 2 * 60_000 && liveNewsCache.items.length > 0) {
-    return res.json(liveNewsCache);
+  const cached = liveNewsCacheByLang[lang];
+  if (!forceRefresh && !tickersQuery && cached && now - cached.timestamp < 2 * 60_000 && cached.items.length > 0) {
+    return res.json(cached);
   }
 
-  const feeds = [
-    { source: "Google Finance", url: "https://news.google.com/rss/search?q=finance+bourse+march%C3%A9s+crypto+forex&hl=fr&gl=FR&ceid=FR:fr" },
-    { source: "Yahoo Finance", url: "https://news.google.com/rss/search?q=yahoo+finance+markets+stocks+fed&hl=en-US&gl=US&ceid=US:en" },
-    { source: "CNBC Markets", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664" },
-    { source: "MarketWatch", url: "https://feeds.content.dowjones.io/public/rss/mw_topstories" },
+  const frenchFeeds = [
+    { source: "Radio-Canada Éco", url: "https://ici.radio-canada.ca/rss/4169" },
+    { source: "La Presse Affaires", url: "https://www.lapresse.ca/affaires/rss" },
+    { source: "TVA Argent", url: "https://www.tvanouvelles.ca/argent/rss.xml" },
+    { source: "Le Monde Éco", url: "https://www.lemonde.fr/economie/rss_full.xml" },
+    { source: "Le Figaro Éco", url: "https://www.lefigaro.fr/rss/figaro_economie.xml" },
+    { source: "BFM Économie", url: "https://www.bfmtv.com/rss/economie/" },
+    { source: "BFM Entreprises", url: "https://www.bfmtv.com/rss/economie/entreprises/" },
+    { source: "La Libre Éco", url: "https://www.lalibre.be/arc/outboundfeeds/rss/section/economie/?outputType=xml" },
+    { source: "20 Minutes Éco", url: "https://www.20minutes.fr/feeds/rss-economie.xml" },
+    { source: "Cointelegraph FR", url: "https://fr.cointelegraph.com/rss" },
   ];
+
+  const englishFeeds = [
+    { source: "WSJ Markets", url: "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain" },
+    { source: "Financial Times", url: "https://www.ft.com/rss/home" },
+    { source: "MarketWatch", url: "https://feeds.marketwatch.com/marketwatch/topstories/" },
+    { source: "BBC Business", url: "https://feeds.bbci.co.uk/news/business/rss.xml" },
+    { source: "Cointelegraph", url: "https://cointelegraph.com/rss" },
+    { source: "Decrypt", url: "https://decrypt.co/feed" },
+    { source: "Bitcoinist", url: "https://bitcoinist.com/feed/" },
+  ];
+
+  const feeds = lang === "fr" ? [...frenchFeeds] : [...englishFeeds];
 
   if (tickersQuery) {
     const cleanQ = tickersQuery
@@ -675,12 +793,22 @@ app.get("/api/news", async (req, res) => {
       .slice(0, 5)
       .join(" OR ");
     if (cleanQ) {
-      feeds.unshift({
-        source: "Google Finance",
-        url: `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ + " finance stock market")}&hl=en-US&gl=US&ceid=US:en`,
-      });
+      feeds.push(
+        lang === "fr"
+          ? {
+              source: "Google Actualités",
+              url: `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ + " bourse OR finance when:3d")}&hl=fr&gl=FR&ceid=FR:fr`,
+            }
+          : {
+              source: "Google Finance",
+              url: `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ + " stock market when:3d")}&hl=en-US&gl=US&ceid=US:en`,
+            }
+      );
     }
   }
+
+  const maxAgeMs = 72 * 3600_000;
+  const maxFutureMs = 5 * 60_000;
 
   const results = await Promise.allSettled(
     feeds.map(async (feed) => {
@@ -694,28 +822,32 @@ app.get("/api/news", async (req, res) => {
       if (!fetchRes.ok) return [];
       const xml = await fetchRes.text();
       const itemBlocks = xml.match(/<item[\s\S]*?<\/item>/gi) || [];
-      return itemBlocks.slice(0, 15).map((block, idx) => {
+      return itemBlocks.slice(0, 12).map((block, idx) => {
         const rawTitle = extractXmlTag(block, "title");
         const title = rawTitle.replace(/ - Google Actualités$/, "").replace(/ - Google News$/, "").trim();
         const link = extractXmlTag(block, "link") || "https://www.google.com/finance";
         const pubDateRaw = extractXmlTag(block, "pubDate");
-        const pubDate = new Date(pubDateRaw);
-        if (!title || Number.isNaN(pubDate.getTime())) return null;
+        const pubDate = parseRssDate(pubDateRaw);
+        const pubMs = pubDate.getTime();
+        if (!title || Number.isNaN(pubMs)) return null;
+        // Reject stale articles (> 72h old) and bad future timestamps
+        if (now - pubMs > maxAgeMs || pubMs - now > maxFutureMs) return null;
 
-        const timePublished = pubDate.toISOString().replace(/[-:]/g, "").split(".")[0];
+        const timePublished = pubDate.toISOString();
         const summary = extractXmlTag(block, "description").slice(0, 260) || title;
         const sourceTag = extractXmlTag(block, "source") || feed.source;
+        const bannerImage = extractXmlImage(block);
         const sent = inferNewsSentiment(`${title} ${summary}`);
         const tickers = detectNewsTickers(`${title} ${summary}`);
 
         return {
-          id: `rss-${feed.source.toLowerCase().replace(/\s+/g, "-")}-${idx}-${pubDate.getTime()}`,
+          id: `rss-${lang}-${feed.source.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${idx}-${pubMs}`,
           title,
           url: link,
           time_published: timePublished,
           authors: [sourceTag],
           summary,
-          banner_image: null,
+          banner_image: bannerImage,
           source: feed.source,
           overall_sentiment_score: sent.score,
           overall_sentiment_label: sent.label,
@@ -730,17 +862,25 @@ app.get("/api/news", async (req, res) => {
     })
   );
 
-  const allItems: any[] = [];
+  const byKey = new Map<string, any>();
   for (const r of results) {
     if (r.status === "fulfilled" && Array.isArray(r.value)) {
-      allItems.push(...r.value);
+      for (const item of r.value) {
+        const key = item.title.slice(0, 42).toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!key) continue;
+        const existing = byKey.get(key);
+        if (!existing || (!existing.banner_image && item.banner_image)) {
+          byKey.set(key, item);
+        }
+      }
     }
   }
 
-  allItems.sort((a, b) => (a.time_published < b.time_published ? 1 : -1));
-  const payload = { items: allItems, syncedAt: new Date().toISOString(), timestamp: now };
+  const allItems = Array.from(byKey.values());
+  allItems.sort((a, b) => new Date(b.time_published).getTime() - new Date(a.time_published).getTime());
+  const payload = { items: allItems, lang, syncedAt: new Date().toISOString(), timestamp: now };
   if (!tickersQuery && allItems.length > 0) {
-    liveNewsCache = payload;
+    liveNewsCacheByLang[lang] = payload;
   }
   res.json(payload);
 });

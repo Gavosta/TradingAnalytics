@@ -4,15 +4,14 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signOut,
   User,
 } from './firebase';
-import { UserSavedData } from './userPersistence';
+import { normalizeUserSavedData, UserSavedData } from './userPersistence';
 
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 const BACKUP_FOLDER_NAME = 'TradingAnalytics Backups';
 const BACKUP_FILE_NAME = 'tradinganalytics-backup.json';
-
-const PREFS_KEY = 'trading_app_gdrive_prefs_v1';
 
 // In-memory OAuth access token cache ONLY (never stored in localStorage or sessionStorage)
 let cachedDriveAccessToken: string | null = null;
@@ -44,47 +43,12 @@ export interface DriveBackupFileInfo {
   sizeBytes?: number;
 }
 
-export interface DriveLocalPreferences {
-  autoBackupEnabled: boolean;
-  lastBackupAt?: string;
-  lastBackupEmail?: string;
-  lastFileId?: string;
-  lastCounts?: DriveBackupCounts;
-}
-
 export class DriveAuthError extends Error {
   status: number;
   constructor(message: string, status = 401) {
     super(message);
     this.name = 'DriveAuthError';
     this.status = status;
-  }
-}
-
-export function loadDrivePreferences(): DriveLocalPreferences {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        autoBackupEnabled: parsed.autoBackupEnabled !== false,
-        lastBackupAt: typeof parsed.lastBackupAt === 'string' ? parsed.lastBackupAt : undefined,
-        lastBackupEmail: typeof parsed.lastBackupEmail === 'string' ? parsed.lastBackupEmail : undefined,
-        lastFileId: typeof parsed.lastFileId === 'string' ? parsed.lastFileId : undefined,
-        lastCounts: parsed.lastCounts,
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { autoBackupEnabled: true };
-}
-
-export function saveDrivePreferences(prefs: DriveLocalPreferences): void {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // ignore storage errors
   }
 }
 
@@ -118,13 +82,24 @@ export function clearDriveAccessToken(): void {
 }
 
 /**
- * Listen to Firebase Auth state changes and clear the in-memory Drive token when signed out.
+ * Listen to auth state changes. Requires a live in-memory Google Drive access token;
+ * if missing (e.g. after page reload or sign-out), triggers onAuthFailure so the user reconnects.
  */
-export function initDriveAuthListener(onCleared?: () => void): () => void {
+export function initDriveAuth(
+  onAuthSuccess?: (user: User, token: string) => void,
+  onAuthFailure?: () => void
+): () => void {
   return onAuthStateChanged(auth, (user: User | null) => {
-    if (!user && !isAuthorizingDrive) {
+    if (user) {
+      if (cachedDriveAccessToken) {
+        if (onAuthSuccess) onAuthSuccess(user, cachedDriveAccessToken);
+      } else if (!isAuthorizingDrive) {
+        clearDriveAccessToken();
+        if (onAuthFailure) onAuthFailure();
+      }
+    } else {
       clearDriveAccessToken();
-      if (onCleared) onCleared();
+      if (onAuthFailure) onAuthFailure();
     }
   });
 }
@@ -145,16 +120,21 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
     cachedDriveFileId = null;
     cachedFolderId = null;
 
-    const currentPrefs = loadDrivePreferences();
-    saveDrivePreferences({
-      ...currentPrefs,
-      autoBackupEnabled: currentPrefs.autoBackupEnabled !== false,
-      lastBackupEmail: result.user.email || currentPrefs.lastBackupEmail,
-    });
-
     return { user: result.user, accessToken: cachedDriveAccessToken };
   } finally {
     isAuthorizingDrive = false;
+  }
+}
+
+/**
+ * Sign out and wipe all in-memory Google Drive tokens and cached file IDs.
+ */
+export async function signOutGoogleDrive(): Promise<void> {
+  clearDriveAccessToken();
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.warn('Google Drive sign-out notice:', err);
   }
 }
 
@@ -165,14 +145,12 @@ async function driveFetch(url: string, options: RequestInit = {}): Promise<Respo
   const headers = new Headers(options.headers || {});
   headers.set('Authorization', `Bearer ${cachedDriveAccessToken}`);
   const res = await fetch(url, { ...options, headers });
-  if (res.status === 401 || res.status === 403) {
-    if (res.status === 401) {
-      clearDriveAccessToken();
-      throw new DriveAuthError(
-        'Votre session Google Drive a expiré. Veuillez vous reconnecter avec Google.',
-        401
-      );
-    }
+  if (res.status === 401) {
+    clearDriveAccessToken();
+    throw new DriveAuthError(
+      'Votre session Google Drive a expiré. Veuillez vous reconnecter avec Google.',
+      401
+    );
   }
   return res;
 }
@@ -204,7 +182,7 @@ async function findOrCreateBackupFolder(): Promise<string> {
     }),
   });
   if (!createRes.ok) {
-    throw new Error(`Impossible de créer le dossier de sauvegarde Google Drive (${createRes.status}).`);
+    throw new Error(`Impossible de créer le dossier Google Drive (${createRes.status}).`);
   }
   const created = await createRes.json();
   cachedFolderId = created.id;
@@ -259,23 +237,68 @@ function buildMultipartBody(
 }
 
 /**
- * Save/update the complete app snapshot (journal, trades, deletions, photos, portfolio,
- * favorites, custom assets, preferences, selections, filters, tax checklists) to Google Drive.
+ * Load the application's primary data file from Google Drive.
+ * Returns { payload: null, fileInfo: null } for first-time users with no existing file.
+ */
+export async function loadFromGoogleDrive(): Promise<{
+  payload: DriveBackupPayload | null;
+  fileInfo: DriveBackupFileInfo | null;
+}> {
+  const fileInfo = await getDriveBackupInfo();
+  if (!fileInfo) {
+    return { payload: null, fileInfo: null };
+  }
+
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileInfo.fileId)}?alt=media`
+  );
+  if (res.status === 404) {
+    cachedDriveFileId = null;
+    return { payload: null, fileInfo: null };
+  }
+  if (!res.ok) {
+    throw new Error(`Impossible de charger les données depuis Google Drive (${res.status}).`);
+  }
+
+  const parsed = await res.json();
+  if (!parsed || typeof parsed !== 'object' || !parsed.data) {
+    throw new Error('Le fichier de données Google Drive est invalide ou corrompu.');
+  }
+
+  const userId = auth.currentUser?.uid || 'gdrive';
+  const payload: DriveBackupPayload = {
+    ...(parsed as DriveBackupPayload),
+    data: normalizeUserSavedData(userId, parsed.data),
+  };
+
+  return { payload, fileInfo };
+}
+
+/**
+ * Save/update the complete application database JSON (journal, trades, deletions, full-res photos,
+ * portfolio, favorites, custom assets, preferences, selections, filters, tax checklists) in Google Drive.
  */
 export async function backupToGoogleDrive(
   data: UserSavedData,
   userEmail?: string | null
 ): Promise<{ fileInfo: DriveBackupFileInfo; payload: DriveBackupPayload }> {
   const backedUpAt = new Date().toISOString();
-  const counts = computeBackupCounts(data);
+  const userId = data.userId || auth.currentUser?.uid || 'gdrive';
+  const normalizedData = normalizeUserSavedData(userId, {
+    ...data,
+    userId,
+    updatedAt: backedUpAt,
+    createdAt: data.createdAt || backedUpAt,
+  });
+  const counts = computeBackupCounts(normalizedData);
 
   const payload: DriveBackupPayload = {
-    version: 1,
+    version: 2,
     app: 'TradingAnalytics',
     backedUpAt,
     userEmail: userEmail || auth.currentUser?.email || null,
     counts,
-    data,
+    data: normalizedData,
   };
 
   const jsonContent = JSON.stringify(payload);
@@ -292,7 +315,7 @@ export async function backupToGoogleDrive(
       {
         name: BACKUP_FILE_NAME,
         mimeType: 'application/json',
-        description: `TradingAnalytics auto-backup (${backedUpAt})`,
+        description: `TradingAnalytics Google Drive Database (${backedUpAt})`,
       },
       jsonContent
     );
@@ -321,7 +344,7 @@ export async function backupToGoogleDrive(
         name: BACKUP_FILE_NAME,
         mimeType: 'application/json',
         parents: [folderId],
-        description: `TradingAnalytics backup (${backedUpAt})`,
+        description: `TradingAnalytics Google Drive Database (${backedUpAt})`,
       },
       jsonContent
     );
@@ -352,44 +375,22 @@ export async function backupToGoogleDrive(
     sizeBytes: savedFile.size ? Number(savedFile.size) : jsonContent.length,
   };
 
-  const currentPrefs = loadDrivePreferences();
-  saveDrivePreferences({
-    ...currentPrefs,
-    lastBackupAt: backedUpAt,
-    lastBackupEmail: payload.userEmail || currentPrefs.lastBackupEmail,
-    lastFileId: fileInfo.fileId,
-    lastCounts: counts,
-  });
-
   return { fileInfo, payload };
 }
 
 /**
- * Download and parse the saved backup snapshot from Google Drive.
+ * Download and parse the saved database snapshot from Google Drive.
  */
 export async function restoreFromGoogleDrive(): Promise<DriveBackupPayload> {
-  const existing = await getDriveBackupInfo();
-  if (!existing) {
-    throw new Error('Aucune sauvegarde TradingAnalytics trouvée dans votre Google Drive.');
+  const { payload } = await loadFromGoogleDrive();
+  if (!payload) {
+    throw new Error('Aucun fichier de données TradingAnalytics trouvé dans votre Google Drive.');
   }
-
-  const res = await driveFetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existing.fileId)}?alt=media`
-  );
-  if (!res.ok) {
-    throw new Error(`Impossible de télécharger la sauvegarde Google Drive (${res.status}).`);
-  }
-
-  const parsed = await res.json();
-  if (!parsed || typeof parsed !== 'object' || !parsed.data) {
-    throw new Error('Le fichier de sauvegarde Google Drive est invalide ou corrompu.');
-  }
-
-  return parsed as DriveBackupPayload;
+  return payload;
 }
 
 /**
- * Permanently delete the backup file from Google Drive (must only be called after explicit user confirmation).
+ * Permanently delete the data file from Google Drive (must only be called after explicit user confirmation).
  */
 export async function deleteDriveBackupFile(fileId: string): Promise<void> {
   const res = await driveFetch(
@@ -400,13 +401,6 @@ export async function deleteDriveBackupFile(fileId: string): Promise<void> {
     throw new Error(`Impossible de supprimer le fichier Google Drive (${res.status}).`);
   }
   cachedDriveFileId = null;
-  const currentPrefs = loadDrivePreferences();
-  saveDrivePreferences({
-    ...currentPrefs,
-    lastBackupAt: undefined,
-    lastFileId: undefined,
-    lastCounts: undefined,
-  });
 }
 
 export function formatBytes(bytes?: number): string {

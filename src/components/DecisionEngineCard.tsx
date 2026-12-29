@@ -21,7 +21,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { MarketDecisionScore, Asset, Candle } from '../types';
-import { formatWithTimezone, TIMEZONE_OPTIONS } from '../utils/timezone';
+import { formatWithTimezone } from '../utils/timezone';
 import { MarketSessionsCard } from './MarketSessionsCard';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -29,7 +29,6 @@ interface DecisionEngineCardProps {
   decision: MarketDecisionScore;
   asset: Asset;
   candles: Candle[];
-  utcOffsetHours?: number;
   onRefresh?: () => void;
 }
 
@@ -37,40 +36,36 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
   decision,
   asset,
   candles,
-  utcOffsetHours = -new Date().getTimezoneOffset() / 60,
   onRefresh,
 }) => {
   const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'checklist' | 'sessions' | 'geo_oil' | 'sentiment' | 'calendar_fomc' | 'counter_intuitive'>('checklist');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const tzOption = TIMEZONE_OPTIONS.find((t) => Math.abs(t.offsetHours - utcOffsetHours) < 0.1);
-  const tzLabel = tzOption ? tzOption.label.split(' ')[0] : `UTC${utcOffsetHours >= 0 ? '+' : ''}${utcOffsetHours}`;
+  const utcOffsetHours = -new Date().getTimezoneOffset() / 60;
 
-  const formatNowTime = (offset: number) => {
-    const now = new Date();
-    const targetMs = now.getTime() + (now.getTimezoneOffset() + offset * 60) * 60000;
-    const d = new Date(targetMs);
+  const formatNowTime = () => {
+    const d = new Date();
     const h = d.getHours().toString().padStart(2, '0');
     const m = d.getMinutes().toString().padStart(2, '0');
     const s = d.getSeconds().toString().padStart(2, '0');
     return `${h}:${m}:${s}`;
   };
 
-  const [lastSyncTime, setLastSyncTime] = useState<string>(() => formatNowTime(utcOffsetHours));
+  const [lastSyncTime, setLastSyncTime] = useState<string>(() => formatNowTime());
 
   // Clock display timer (does not trigger global network fetches every 2s)
   useEffect(() => {
-    setLastSyncTime(formatNowTime(utcOffsetHours));
+    setLastSyncTime(formatNowTime());
     const timer = setInterval(() => {
-      setLastSyncTime(formatNowTime(utcOffsetHours));
+      setLastSyncTime(formatNowTime());
     }, 2000);
     return () => clearInterval(timer);
-  }, [utcOffsetHours]);
+  }, []);
 
   const handleManualRefresh = () => {
     setIsRefreshing(true);
-    setLastSyncTime(formatNowTime(utcOffsetHours));
+    setLastSyncTime(formatNowTime());
     onRefresh?.();
     setTimeout(() => {
       setIsRefreshing(false);
@@ -437,7 +432,7 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
 
       {/* Tab: Séances Boursières & Volatilité */}
       {activeTab === 'sessions' && (
-        <MarketSessionsCard utcOffsetHours={utcOffsetHours} />
+        <MarketSessionsCard />
       )}
 
       {/* Tab 2: Geopolitics, Oil & Central Banks */}
@@ -619,14 +614,11 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           <div className="flex flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
             <div className="flex items-center gap-1.5 font-mono text-cyan-300">
               <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-              <span>{language === 'fr' ? 'Fuseau Synchronisé :' : 'Synced Timezone:'}</span>
-              <strong className="text-cyan-400 font-bold bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800/40">
-                {tzLabel}
-              </strong>
+              <span>{language === 'fr' ? "Heure locale de l'appareil" : 'Device local time'}</span>
             </div>
             <span className="text-[11px] font-mono text-emerald-400 font-semibold flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {language === 'fr' ? 'Dates & Heures Adaptées' : 'Adjusted Dates & Times'}
+              {language === 'fr' ? 'Dates & Heures Locales' : 'Local Dates & Times'}
             </span>
           </div>
 
@@ -639,10 +631,10 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
               let displayDate = evt.date || '';
               let displayTime = evt.time;
 
-              if (evt.rawDate && evt.rawTimeUtc && utcOffsetHours !== undefined) {
-                const formatted = formatWithTimezone(evt.rawDate, evt.rawTimeUtc, utcOffsetHours);
+              if (evt.rawDate && evt.rawTimeUtc) {
+                const formatted = formatWithTimezone(evt.rawDate, evt.rawTimeUtc, utcOffsetHours, language === 'en' ? 'en' : 'fr');
                 displayDate = formatted.formattedDate;
-                displayTime = `${formatted.formattedTime} (${tzLabel.split(' ')[0]})`;
+                displayTime = formatted.formattedTime;
               }
 
               return (

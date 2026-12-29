@@ -1,34 +1,18 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { TradeScenario } from '../types';
-import { BookOpen, Trash2, ArrowUpRight, ArrowDownRight, Target, Sparkles, Plus, Clock, Globe } from 'lucide-react';
-import { TIMEZONE_OPTIONS } from '../utils/timezone';
+import { BookOpen, Trash2, ArrowUpRight, ArrowDownRight, Plus } from 'lucide-react';
 
 interface TradeScenariosJournalProps {
   scenarios: TradeScenario[];
   onDeleteScenario: (id: string) => void;
   onOpenRiskCalc: () => void;
-  utcOffsetHours?: number;
-  onChangeUtcOffsetHours?: (offset: number) => void;
 }
 
 export const TradeScenariosJournal: React.FC<TradeScenariosJournalProps> = ({
   scenarios,
   onDeleteScenario,
   onOpenRiskCalc,
-  utcOffsetHours: externalOffset,
-  onChangeUtcOffsetHours,
 }) => {
-  const defaultOffset = -new Date().getTimezoneOffset() / 60;
-  const [internalOffset, setInternalOffset] = useState<number>(defaultOffset);
-
-  const utcOffsetHours = externalOffset !== undefined ? externalOffset : internalOffset;
-  const setUtcOffsetHours = (newOffset: number) => {
-    if (onChangeUtcOffsetHours) {
-      onChangeUtcOffsetHours(newOffset);
-    } else {
-      setInternalOffset(newOffset);
-    }
-  };
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-2xl space-y-5">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">

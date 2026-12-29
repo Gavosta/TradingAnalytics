@@ -24,10 +24,37 @@ export const COUNTRY_MAP: Record<string, { flag: string; currency: string; name:
   CNY: { flag: '🇨🇳 CN', currency: 'CNY', name: 'Chine' },
 };
 
+const FF_CLIENT_CACHE_KEY = 'trading_app_last_ff_events_v1';
+
+function saveOfficialFFCache(events: MacroEvent[], syncedAt: string) {
+  try {
+    localStorage.setItem(FF_CLIENT_CACHE_KEY, JSON.stringify({ events, syncedAt, savedAt: Date.now() }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadOfficialFFCache(): { events: MacroEvent[]; syncedAt: string } | null {
+  try {
+    const raw = localStorage.getItem(FF_CLIENT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.events) && parsed.events.length > 0 && Date.now() - Number(parsed.savedAt || 0) < 24 * 3600_000) {
+      return { events: parsed.events, syncedAt: parsed.syncedAt || new Date().toISOString() };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 /**
- * Fetches real Forex Factory & live macro events from backend proxy or direct FairEconomy JSON feed
+ * Fetches real Forex Factory & live macro events from backend proxy or direct FairEconomy JSON feed.
+ * Always prioritizes official Forex Factory events so dates & counts match forexfactory.com exactly.
  */
 export async function fetchForexFactoryEvents(forceRefresh = false): Promise<{ events: MacroEvent[]; source: string; syncedAt: string }> {
+  let serverTVFallback: { events: MacroEvent[]; syncedAt: string } | null = null;
+
   // 1. Try local server API route first (aggregates Forex Factory official feed + TradingView live actuals)
   try {
     const res = await fetch(getApiUrl(`/api/economic-calendar${forceRefresh ? '?refresh=1' : ''}`), {
@@ -38,22 +65,25 @@ export async function fetchForexFactoryEvents(forceRefresh = false): Promise<{ e
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.events) && data.events.length > 0) {
-        const sourceLabel =
-          data.source === 'live_forex_factory'
-            ? 'Forex Factory Officiel + Temps Réel'
-            : 'Calendrier Économique Live (Temps Réel)';
-        return {
-          events: parseForexFactoryData(data.events),
-          source: sourceLabel,
-          syncedAt: data.syncedAt || new Date().toISOString(),
-        };
+        const parsed = parseForexFactoryData(data.events);
+        const syncedAt = data.syncedAt || new Date().toISOString();
+        if (data.source === 'live_forex_factory') {
+          saveOfficialFFCache(parsed, syncedAt);
+          return {
+            events: parsed,
+            source: 'Forex Factory Officiel + Temps Réel',
+            syncedAt,
+          };
+        }
+        serverTVFallback = { events: parsed, syncedAt };
       }
     }
   } catch {
     // try direct public feeds
   }
 
-  // 2. Direct external FairEconomy Forex Factory feed (keyless public CDN fallback)
+  // 2. Direct external FairEconomy Forex Factory feed from user browser IP (keyless fallback when server IP is rate-limited)
+  const directEvents: ForexFactoryRawEvent[] = [];
   const urls = [
     'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
     'https://nfs.faireconomy.media/ff_calendar_nextweek.json',
@@ -65,18 +95,44 @@ export async function fetchForexFactoryEvents(forceRefresh = false): Promise<{ e
         cache: forceRefresh ? 'reload' : 'no-cache',
         signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(5000) : undefined,
       });
-      if (!res.ok) continue;
+      if (!res.ok) break;
       const raw: ForexFactoryRawEvent[] = await res.json();
       if (Array.isArray(raw) && raw.length > 0) {
-        return {
-          events: parseForexFactoryData(raw),
-          source: 'Forex Factory Direct Feed',
-          syncedAt: new Date().toISOString(),
-        };
+        directEvents.push(...raw);
       }
     } catch {
-      // try next
+      break;
     }
+  }
+
+  if (directEvents.length > 0) {
+    const parsed = parseForexFactoryData(directEvents);
+    const syncedAt = new Date().toISOString();
+    saveOfficialFFCache(parsed, syncedAt);
+    return {
+      events: parsed,
+      source: 'Forex Factory Officiel + Temps Réel',
+      syncedAt,
+    };
+  }
+
+  // 3. Last verified official Forex Factory snapshot saved in browser cache (prevents noisy Redbook/TradingView drift during 429 cooldown)
+  const cachedOfficial = loadOfficialFFCache();
+  if (cachedOfficial) {
+    return {
+      events: cachedOfficial.events,
+      source: 'Forex Factory Officiel (Cache récent)',
+      syncedAt: cachedOfficial.syncedAt,
+    };
+  }
+
+  // 4. Final fallback: TradingView live calendar if no official FF snapshot exists yet
+  if (serverTVFallback) {
+    return {
+      events: serverTVFallback.events,
+      source: 'Calendrier Économique Live (Temps Réel)',
+      syncedAt: serverTVFallback.syncedAt,
+    };
   }
 
   return {
@@ -129,7 +185,7 @@ export function parseForexFactoryData(rawEvents: ForexFactoryRawEvent[]): MacroE
       category = 'Croissance / PIB';
     }
 
-    const dayDisplay = dt.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
+    const dayDisplay = dt.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short' });
 
     const forecastVal = item.forecast && String(item.forecast).trim() !== '' ? String(item.forecast).trim() : '-';
     const actualVal = item.actual && String(item.actual).trim() !== '' ? String(item.actual).trim() : '-';

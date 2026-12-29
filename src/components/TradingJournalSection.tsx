@@ -765,34 +765,9 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
         </div>
       )}
 
-      {/* Header Banner */}
-      <div className="glass-panel rounded-2xl p-3.5 sm:p-6 relative overflow-hidden shadow-2xl border border-slate-800/80">
-        <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-start sm:items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 shrink-0">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg sm:text-2xl font-black text-slate-100 flex items-center gap-2">
-                    <span>{t('journal.title', 'Journal de Trading & Calendrier d\'Exécution')}</span>
-                  </h2>
-                  <span className="text-xs font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 px-2.5 py-0.5 rounded-full shadow-sm">
-                    {totalTrades} Trades {periodFilter !== 'ALL' ? t('journal.filtered', 'Filtrés') : t('journal.total', 'Total')}
-                  </span>
-                  <span className="text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 px-2 py-0.5 rounded-full">
-                    Audit & PnL Temps Réel
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                  {t('journal.subtitle', 'Enregistrement chronologique avec indicateurs visuels vert/rouge, analyse automatique des pips, captures d\'écran et métriques de rentabilité.')}
-                </p>
-              </div>
-            </div>
-          </div>
-
+      <div className="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800">
+        {/* View Mode Toolbar */}
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             {/* View Mode Switch (List vs Calendar vs Statistics Summary) */}
             <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 w-full sm:w-auto justify-between sm:justify-start">
@@ -871,7 +846,7 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
 
             <button
               onClick={handleOpenAdd}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-cyan-500/20 transition-all hover:scale-[1.02] active:scale-95 shrink-0"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-slate-50 font-semibold text-xs px-4 py-2.5 rounded-lg transition-colors shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{t('journal.newTrade', 'Nouveau Trade')}</span>

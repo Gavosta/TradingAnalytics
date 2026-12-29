@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar as CalendarIcon,
   Clock,
-  Globe,
   Filter,
   Search,
   Check,
@@ -19,7 +18,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Asset } from '../types';
-import { TIMEZONE_OPTIONS, formatWithTimezone, getNowPartsInOffset } from '../utils/timezone';
+import { formatWithTimezone, getNowPartsInOffset } from '../utils/timezone';
 import { fetchForexFactoryEvents } from '../services/forexFactoryService';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -176,8 +175,6 @@ function translateMacroEvent(evt: MacroEvent, language: string): MacroEvent {
 
 interface EconomicDataSectionProps {
   activeAsset: Asset;
-  utcOffsetHours?: number;
-  onChangeUtcOffsetHours?: (offset: number) => void;
   viewMode?: 'grid' | 'list' | 'today';
   onChangeViewMode?: (mode: 'grid' | 'list' | 'today') => void;
   selectedImpacts?: ('FORT' | 'MOYEN' | 'FAIBLE')[];
@@ -190,8 +187,6 @@ interface EconomicDataSectionProps {
 
 export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
   activeAsset,
-  utcOffsetHours: externalOffset,
-  onChangeUtcOffsetHours,
   viewMode: controlledViewMode,
   onChangeViewMode,
   selectedImpacts: controlledImpacts,
@@ -202,37 +197,23 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
   onChangeSelectedMonthValue,
 }) => {
   const { language, t } = useLanguage();
-  // Fuseau horaire
-  const defaultOffset = -new Date().getTimezoneOffset() / 60;
-  const [internalOffset, setInternalOffset] = useState<number>(defaultOffset);
+  // Always use the device's local timezone offset
+  const utcOffsetHours = -new Date().getTimezoneOffset() / 60;
 
-  const utcOffsetHours = externalOffset !== undefined ? externalOffset : internalOffset;
-  const setUtcOffsetHours = (newOffset: number) => {
-    if (onChangeUtcOffsetHours) {
-      onChangeUtcOffsetHours(newOffset);
-    } else {
-      setInternalOffset(newOffset);
-    }
-  };
-
-  // Clock
+  // Device Clock
   const [now, setNow] = useState(new Date());
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  const systemTimeFormatted = new Date(
-    now.getTime() + (utcOffsetHours + now.getTimezoneOffset() / 60) * 3600 * 1000
-  ).toLocaleTimeString(language === 'fr' ? 'fr-FR' : 'en-US', {
+  const systemTimeFormatted = now.toLocaleTimeString(language === 'fr' ? 'fr-FR' : 'en-US', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
   });
 
-  const systemDateFormatted = new Date(
-    now.getTime() + (utcOffsetHours + now.getTimezoneOffset() / 60) * 3600 * 1000
-  ).toLocaleDateString(language === 'fr' ? 'fr-FR' : 'en-US', {
+  const systemDateFormatted = now.toLocaleDateString(language === 'fr' ? 'fr-FR' : 'en-US', {
     weekday: 'short',
     day: '2-digit',
     month: 'short',
@@ -406,31 +387,33 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
   const [ffSource, setFfSource] = useState<string>('Forex Factory Live Stream');
   const [quickPeriod, setQuickPeriod] = useState<'this_week' | 'next_week' | 'today' | 'month'>('this_week');
 
-  const syncForexFactoryFeed = async (forceRefresh = true) => {
-    setIsFFSyncing(true);
+  const syncForexFactoryFeed = async (forceRefresh = true, showSpinner = true) => {
+    if (showSpinner) setIsFFSyncing(true);
     try {
       const result = await fetchForexFactoryEvents(forceRefresh);
-      setFfLiveEvents(result?.events || []);
+      if (result?.events) {
+        setFfLiveEvents(result.events);
+      }
       if (result?.source) setFfSource(result.source);
     } catch {
-      setFfLiveEvents([]);
+      // keep existing live events on transient network hiccup
     }
     setLastSyncedTime(new Date().toLocaleTimeString());
-    setIsFFSyncing(false);
+    if (showSpinner) setIsFFSyncing(false);
   };
 
   useEffect(() => {
     let active = true;
-    const syncFF = async (forceRefresh = false) => {
-      setIsFFSyncing(true);
+    const syncFF = async (forceRefresh = false, showSpinner = false) => {
+      if (showSpinner) setIsFFSyncing(true);
       try {
         const result = await fetchForexFactoryEvents(forceRefresh);
-        if (active) {
-          setFfLiveEvents(result?.events || []);
+        if (active && result?.events) {
+          setFfLiveEvents(result.events);
           if (result?.source) setFfSource(result.source);
         }
       } catch {
-        if (active) setFfLiveEvents([]);
+        if (active) setFfLiveEvents((prev) => prev ?? []);
       } finally {
         if (active) {
           setLastSyncedTime(new Date().toLocaleTimeString());
@@ -438,15 +421,20 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
         }
       }
     };
-    syncFF(false);
+    syncFF(true, true);
 
-    // Auto sync live macro feed every 60 seconds
-    const interval = setInterval(() => syncFF(false), 60000);
+    // Auto sync live macro feed every 30 seconds (silent background update)
+    const interval = setInterval(() => syncFF(false, false), 30000);
 
-    const handleForceSync = () => syncFF(true);
+    const handleForceSync = () => syncFF(true, false);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncFF(true, false);
+    };
     window.addEventListener('api_keys_updated', handleForceSync);
     window.addEventListener('account_connected_refresh', handleForceSync);
     window.addEventListener('app_force_refresh', handleForceSync);
+    window.addEventListener('focus', handleForceSync);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       active = false;
@@ -454,6 +442,8 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
       window.removeEventListener('api_keys_updated', handleForceSync);
       window.removeEventListener('account_connected_refresh', handleForceSync);
       window.removeEventListener('app_force_refresh', handleForceSync);
+      window.removeEventListener('focus', handleForceSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -471,7 +461,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     return rawEvents
       .map((evt) => {
         const translated = translateMacroEvent(evt, language);
-        const tz = formatWithTimezone(translated.date, translated.time, utcOffsetHours);
+        const tz = formatWithTimezone(translated.date, translated.time, utcOffsetHours, language === 'en' ? 'en' : 'fr');
         return {
           ...translated,
           displayDateIso: tz.dateIso,
@@ -483,76 +473,74 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
       .sort((a, b) => a.sortMs - b.sortMs);
   }, [ffLiveEvents, language, utcOffsetHours]);
 
-  // Combined events filtered by period using timezone-adjusted displayDateIso
-  const monthEvents = useMemo(() => {
-    if (selectedDay) {
-      return allEventsForView;
-    }
-    if (quickPeriod === 'this_week') {
-      return allEventsForView.filter(
-        (e) => e.displayDateIso >= weekRanges.thisWeekStart && e.displayDateIso <= weekRanges.thisWeekEnd
-      );
-    }
-    if (quickPeriod === 'next_week') {
-      return allEventsForView.filter(
-        (e) => e.displayDateIso >= weekRanges.nextWeekStart && e.displayDateIso <= weekRanges.nextWeekEnd
-      );
-    }
-    if (quickPeriod === 'today') {
-      return allEventsForView.filter((e) => e.displayDateIso === weekRanges.todayIso);
-    }
-    const monthPrefix = activeMonthObj.value; // YYYY-MM
-    const inMonth = allEventsForView.filter((e) => e.displayDateIso.startsWith(monthPrefix));
-    return inMonth.length > 0 ? inMonth : allEventsForView;
-  }, [allEventsForView, selectedDay, quickPeriod, weekRanges, activeMonthObj.value]);
-
-  // Next upcoming high-impact event (exact timestamp comparison)
-  const nextHighImpactEvent = useMemo(() => {
-    const nowMs = Date.now();
-    const upcoming = allEventsForView.filter((e) => e.impact === 'FORT' && e.sortMs >= nowMs - 5 * 60_000);
-    return upcoming.length > 0 ? upcoming[0] : null;
-  }, [allEventsForView]);
-
-  // Filter events
-  const filteredEvents = useMemo(() => {
-    return monthEvents.filter((evt) => {
-      // Day filter (using timezone-shifted displayDateIso)
-      if (selectedDay && evt.displayDateIso !== selectedDay) return false;
-
-      // Impact filter
+  // Events matching active filters (Impact + Currency + Search) — drives BOTH the calendar grid and the event list instantaneously
+  const eventsMatchingFilters = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allEventsForView.filter((evt) => {
       if (!selectedImpacts.includes(evt.impact)) return false;
-
-      // Currency filter
-      if (!selectedCurrencies.includes('ALL') && !selectedCurrencies.includes(evt.currency))
-        return false;
-
-      // Search query
-      if (searchQuery.trim() !== '') {
-        const q = searchQuery.toLowerCase();
+      if (!selectedCurrencies.includes('ALL') && !selectedCurrencies.includes(evt.currency)) return false;
+      if (q !== '') {
         const matchEvent = evt.event.toLowerCase().includes(q);
         const matchCountry = evt.country.toLowerCase().includes(q);
         const matchCategory = evt.category.toLowerCase().includes(q);
         if (!matchEvent && !matchCountry && !matchCategory) return false;
       }
-
       return true;
     });
-  }, [monthEvents, selectedDay, selectedImpacts, selectedCurrencies, searchQuery]);
+  }, [allEventsForView, selectedImpacts, selectedCurrencies, searchQuery]);
 
-  // Set initial selected event
-  useEffect(() => {
-    if (filteredEvents.length > 0 && (!selectedEvent || !filteredEvents.some(e => e.id === selectedEvent.id))) {
-      setSelectedEvent(filteredEvents[0]);
+  // Next upcoming high-impact event matching active currency/impact filters (exact timestamp comparison)
+  const nextHighImpactEvent = useMemo(() => {
+    const nowMs = Date.now();
+    const currencyScoped = allEventsForView.filter(
+      (e) =>
+        e.impact === 'FORT' &&
+        e.sortMs >= nowMs - 5 * 60_000 &&
+        (selectedCurrencies.includes('ALL') || selectedCurrencies.includes(e.currency))
+    );
+    return currencyScoped.length > 0 ? currencyScoped[0] : null;
+  }, [allEventsForView, selectedCurrencies]);
+
+  // Filter events for the list/table (respects selectedDay or quickPeriod + all active filters)
+  const filteredEvents = useMemo(() => {
+    if (selectedDay) {
+      return eventsMatchingFilters.filter((evt) => evt.displayDateIso === selectedDay);
     }
+    if (quickPeriod === 'this_week') {
+      return eventsMatchingFilters.filter(
+        (e) => e.displayDateIso >= weekRanges.thisWeekStart && e.displayDateIso <= weekRanges.thisWeekEnd
+      );
+    }
+    if (quickPeriod === 'next_week') {
+      return eventsMatchingFilters.filter(
+        (e) => e.displayDateIso >= weekRanges.nextWeekStart && e.displayDateIso <= weekRanges.nextWeekEnd
+      );
+    }
+    if (quickPeriod === 'today') {
+      return eventsMatchingFilters.filter((e) => e.displayDateIso === weekRanges.todayIso);
+    }
+    const monthPrefix = activeMonthObj.value; // YYYY-MM
+    const inMonth = eventsMatchingFilters.filter((e) => e.displayDateIso.startsWith(monthPrefix));
+    return inMonth;
+  }, [eventsMatchingFilters, selectedDay, quickPeriod, weekRanges, activeMonthObj.value]);
+
+  // Keep selected event synchronized with latest live data (clear when no matches)
+  useEffect(() => {
+    if (filteredEvents.length === 0) {
+      setSelectedEvent(null);
+      return;
+    }
+    const match = selectedEvent ? filteredEvents.find((e) => e.id === selectedEvent.id) : null;
+    setSelectedEvent(match || filteredEvents[0]);
   }, [filteredEvents]);
 
-  // Calendar Grid Data Calculation for Active Month (grouped by timezone-adjusted displayDateIso)
+  // Calendar Grid Data Calculation for Active Month — respects active currency, impact & search filters immediately!
   const calendarDaysData = useMemo(() => {
     const year = activeMonthObj.year;
     const month = activeMonthObj.monthIndex;
 
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const firstDayIndex = (new Date(year, month, 1).getDay() + 6) % 7; // 0 for Monday, 6 for Sunday
+    const firstDayIndex = new Date(year, month, 1).getDay(); // 0 for Sunday, 6 for Saturday (matches Forex Factory)
 
     const days = [];
 
@@ -564,7 +552,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     // Days of month
     for (let day = 1; day <= daysInMonth; day++) {
       const dateIso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const dayEvts = allEventsForView.filter((e) => e.displayDateIso === dateIso);
+      const dayEvts = eventsMatchingFilters.filter((e) => e.displayDateIso === dateIso);
       const isToday = dateIso === todayIsoStr;
 
       days.push({
@@ -576,7 +564,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     }
 
     return days;
-  }, [activeMonthObj, allEventsForView, todayIsoStr]);
+  }, [activeMonthObj, eventsMatchingFilters, todayIsoStr]);
 
   const toggleImpact = (impact: 'FORT' | 'MOYEN' | 'FAIBLE') => {
     setSelectedImpacts((prev) => {
@@ -614,112 +602,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Top Banner & Header */}
-      <div className="glass-panel rounded-2xl p-3.5 sm:p-6 shadow-2xl relative overflow-hidden border border-slate-800/80">
-        <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="flex flex-wrap items-center justify-between gap-4 relative z-10">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-gradient-to-tr from-emerald-600 via-teal-600 to-cyan-600 rounded-xl text-white shadow-lg shadow-emerald-500/20">
-              <CalendarIcon className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl sm:text-2xl font-black text-slate-100 tracking-tight">
-                  {language === 'fr' ? 'Calendrier Économique Forex Factory 100% Dégroupé' : 'Forex Factory 100% Unbundled Economic Calendar'}
-                </h2>
-                <span className="text-xs font-mono font-bold px-2.5 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 rounded-full flex items-center gap-1.5 shadow-sm">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
-                  <span>{language === 'fr' ? 'Événements Individuels Non-Groupés' : 'Individual Unbundled Events'}</span>
-                </span>
-                <span className="text-xs font-mono font-bold px-2 py-0.5 bg-rose-500/15 text-rose-300 border border-rose-500/30 rounded-full">
-                  High • Med • Low
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                {language === 'fr'
-                  ? 'Toutes les données économiques sans exception : publications séparées, chiffres réels, prévisions, historiques et impacts de trading pour '
-                  : 'All economic events without exception: unbundled entries, actuals, forecasts, revisions and trading impact for '}
-                <strong className="text-cyan-300 font-bold">{activeAsset.symbol}</strong>.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Live Clock & Asset Price Status */}
-            <div className="hidden md:flex flex-col items-end bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl font-mono text-xs">
-              <div className="flex items-center gap-1.5 text-slate-300">
-                <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                <span>
-                  {systemDateFormatted} {language === 'fr' ? 'à' : 'at'} <strong className="text-cyan-300">{systemTimeFormatted}</strong>
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                <span>{activeAsset.symbol}:</span>
-                <span className="font-bold text-slate-100">
-                  ${activeAsset.price.toLocaleString('en-US', { minimumFractionDigits: activeAsset.decimals })}
-                </span>
-                <span
-                  className={`font-semibold ${
-                    activeAsset.change24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  {activeAsset.change24h >= 0 ? '+' : ''}
-                  {activeAsset.change24h}%
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Forex Factory Real-Time Live Feed Synchronization Bar */}
-      <div className="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3.5 shadow-lg flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 bg-emerald-500/10 text-emerald-400 rounded-lg border border-emerald-500/20 shrink-0">
-            <Info className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2 font-bold text-slate-200">
-              <span>{language === 'fr' ? 'Flux Forex Factory Temps Réel' : 'Real-Time Forex Factory Feed'}</span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>
-                  {language === 'fr' ? '🟢 Synchronisé en Continu' : '🟢 Constantly Synchronized'}
-                </span>
-              </span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                🌐 {language === 'fr' ? 'Fuseau Global' : 'Global Timezone'} : UTC{utcOffsetHours >= 0 ? '+' : ''}{utcOffsetHours}
-              </span>
-              {lastSyncedTime && (
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400 border border-slate-700">
-                  {language === 'fr' ? `Synchro : ${lastSyncedTime}` : `Sync: ${lastSyncedTime}`}
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              {language === 'fr'
-                ? `Source active : ${ffSource}. Données 100% identiques aux publications officielles Forex Factory (USD, EUR, GBP, CAD, JPY, AUD, NZD, CHF, CNY).`
-                : `Active source: ${ffSource}. Data matches official Forex Factory releases exactly across all major currencies.`}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => syncForexFactoryFeed(true)}
-            disabled={isFFSyncing}
-            className="px-3.5 py-1.5 font-bold rounded-lg text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-500/30 disabled:opacity-50 transition-all flex items-center gap-2 shadow-sm"
-            title={language === 'fr' ? 'Forcer la synchronisation avec Forex Factory' : 'Force Forex Factory sync'}
-          >
-            <RotateCw className={`w-3.5 h-3.5 ${isFFSyncing ? 'animate-spin' : ''}`} />
-            <span>
-              {isFFSyncing
-                ? (language === 'fr' ? 'Synchronisation...' : 'Syncing...')
-                : (language === 'fr' ? 'Synchroniser Forex Factory' : 'Sync Forex Factory')}
-            </span>
-          </button>
-        </div>
-      </div>
 
       {/* Next High-Impact Release Alert Banner */}
       {nextHighImpactEvent && (
@@ -765,13 +647,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setQuickPeriod('this_week');
                 setSelectedDay(null);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
                 quickPeriod === 'this_week'
-                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  ? 'bg-cyan-600 text-slate-50'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
             >
-              <span>⚡ {language === 'fr' ? 'Cette Semaine (Live)' : 'This Week (Live)'}</span>
+              <span>{language === 'fr' ? 'Cette Semaine' : 'This Week'}</span>
             </button>
 
             <button
@@ -779,13 +661,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setQuickPeriod('today');
                 setSelectedDay(weekRanges.todayIso);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
                 quickPeriod === 'today'
-                  ? 'bg-cyan-600 text-white shadow-md shadow-cyan-500/20'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  ? 'bg-cyan-600 text-slate-50'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
             >
-              <span>⏱️ {language === 'fr' ? "Aujourd'hui" : 'Today'}</span>
+              <span>{language === 'fr' ? "Aujourd'hui" : 'Today'}</span>
             </button>
 
             <button
@@ -793,13 +675,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setQuickPeriod('next_week');
                 setSelectedDay(null);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
                 quickPeriod === 'next_week'
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  ? 'bg-cyan-600 text-slate-50'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
             >
-              <span>📅 {language === 'fr' ? 'Semaine Prochaine' : 'Next Week'}</span>
+              <span>{language === 'fr' ? 'Semaine Prochaine' : 'Next Week'}</span>
             </button>
 
             <button
@@ -807,13 +689,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setQuickPeriod('month');
                 setSelectedDay(null);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
                 quickPeriod === 'month'
-                  ? 'bg-purple-600 text-white shadow-md shadow-purple-500/20'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  ? 'bg-cyan-600 text-slate-50'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
             >
-              <span>📆 {language === 'fr' ? 'Mois Complet' : 'Full Month'}</span>
+              <span>{language === 'fr' ? 'Mois Complet' : 'Full Month'}</span>
             </button>
           </div>
 
@@ -868,25 +750,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-
-            {/* Timezone */}
-            <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg text-xs font-mono w-full sm:w-auto">
-              <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span className="text-slate-400 hidden sm:inline font-sans">
-                {language === 'fr' ? 'Fuseau :' : 'Timezone:'}
-              </span>
-              <select
-                value={utcOffsetHours}
-                onChange={(e) => setUtcOffsetHours(Number(e.target.value))}
-                className="bg-slate-900 border border-slate-750 text-cyan-400 font-bold rounded px-2 py-0.5 focus:outline-none focus:border-cyan-500 flex-1 sm:flex-initial min-w-0"
-              >
-                {TIMEZONE_OPTIONS.map((tz) => (
-                  <option key={tz.label} value={tz.offsetHours}>
-                    {tz.label}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
 
           {/* 2. MODE D'AFFICHAGE: GRILLE CALENDRIER vs LISTE vs AUJOURD'HUI */}
@@ -918,8 +781,8 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 onClick={() => setViewMode('grid')}
                 className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all whitespace-nowrap ${
                   viewMode === 'grid'
-                    ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-lg shadow-emerald-500/20'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-900'
+                    ? 'bg-cyan-600 text-slate-50'
+                    : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800'
                 }`}
               >
                 <Grid className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -928,10 +791,10 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
               <button
                 onClick={() => setViewMode('list')}
-                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                   viewMode === 'list'
-                    ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-lg shadow-emerald-500/20'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-900'
+                    ? 'bg-cyan-600 text-slate-50'
+                    : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800'
                 }`}
               >
                 <List className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -1092,8 +955,8 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
           {/* Days of Week Header */}
           <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-[10px] sm:text-[11px] font-bold text-slate-400 font-mono">
             {(language === 'fr'
-              ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
-              : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+              ? ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam']
+              : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
             ).map((d) => (
               <div key={d} className="py-1 bg-slate-950/60 rounded border border-slate-850">
                 {d}
@@ -1122,7 +985,10 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               return (
                 <button
                   key={cell.dateIso}
-                  onClick={() => setSelectedDay(isSelectedDay ? null : cell.dateIso)}
+                  onClick={() => {
+                    setSelectedDay(isSelectedDay ? null : cell.dateIso);
+                    syncForexFactoryFeed(true, false);
+                  }}
                   className={`min-h-[50px] sm:min-h-[68px] p-1 sm:p-2 rounded-lg border text-left transition-all flex flex-col justify-between relative group min-w-0 ${
                     isSelectedDay
                       ? 'bg-slate-800 border-emerald-400 shadow-md ring-2 ring-emerald-500/20'
@@ -1159,7 +1025,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                       <div className="flex items-center gap-0.5 sm:gap-1 flex-wrap">
                         {highCount > 0 && (
                           <span
-                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-rose-500 animate-pulse"
+                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-rose-500"
                             title={language === 'fr' ? `${highCount} Fort Impact` : `${highCount} High Impact`}
                           />
                         )}
@@ -1258,7 +1124,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 <span className="flex items-center gap-2">
                   <BarChart3 className="w-4 h-4 text-emerald-400" />
                   <span>
-                    {language === 'fr' ? 'Données Économiques' : 'Economic Data'} ({filteredEvents.length} {language === 'fr' ? 'événements' : 'events'}) — UTC{utcOffsetHours >= 0 ? '+' : ''}{utcOffsetHours}
+                    {language === 'fr' ? 'Données Économiques' : 'Economic Data'} ({filteredEvents.length} {language === 'fr' ? 'événements' : 'events'})
                   </span>
                 </span>
                 <span className="text-[11px] font-mono text-slate-400 font-normal">
@@ -1401,12 +1267,12 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               <div>
                 <div className="text-xs text-slate-400 font-mono mb-1">
                   {
-                    formatWithTimezone(selectedEvent.date, selectedEvent.time, utcOffsetHours)
+                    formatWithTimezone(selectedEvent.date, selectedEvent.time, utcOffsetHours, language === 'en' ? 'en' : 'fr')
                       .formattedDate
                   }{' '}
                   {language === 'fr' ? 'à' : 'at'}{' '}
                   {
-                    formatWithTimezone(selectedEvent.date, selectedEvent.time, utcOffsetHours)
+                    formatWithTimezone(selectedEvent.date, selectedEvent.time, utcOffsetHours, language === 'en' ? 'en' : 'fr')
                       .formattedTime
                   }{' '}
                   ({selectedEvent.country})

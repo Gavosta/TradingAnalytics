@@ -8,7 +8,6 @@ import {
   Calculator,
   Landmark,
   FileText,
-  AlertTriangle,
   Scale,
   Sparkles,
   ArrowRight,
@@ -1415,20 +1414,6 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
         </div>
       )}
 
-      {/* Legal Compliance Notice */}
-      <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 sm:p-4 flex items-start gap-3 text-xs text-slate-400">
-        <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-        <div>
-          <span className="font-bold text-slate-200 block mb-0.5">
-            {language === 'fr' ? 'Avertissement Juridique & Règle d’Or de l’Optimisation Légale :' : 'Legal Disclaimer & Compliance Standards:'}
-          </span>
-          <p className="leading-relaxed">
-            {language === 'fr'
-              ? 'Toutes les stratégies présentées ici reposent sur des dispositifs fiscaux officiels créés par les législateurs (Code Général des Impôts, directives européennes, conventions fiscales bilatérales). L’optimisation fiscale consiste à choisir la voie légale la moins imposée tout en conservant une substance économique réelle. Consultez toujours un avocat fiscaliste ou un expert-comptable pour adapter ces montages à votre situation personnelle.'
-              : 'All strategies outlined utilize legal tax code mechanisms and bilateral double taxation treaties. Tax optimization is the legal right to organize one’s affairs to minimize tax liability while maintaining bona fide economic substance. Always consult a certified tax attorney or CPA.'}
-          </p>
-        </div>
-      </div>
     </div>
   );
 };

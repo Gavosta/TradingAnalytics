@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import {
-  Newspaper,
   RefreshCw,
   Search,
   ExternalLink,
@@ -11,24 +10,20 @@ import {
   Check,
   Sparkles,
   Clock,
-  Globe,
   Radio,
   X,
   Plus,
   Tag,
   Layers,
-  ArrowUpDown,
   Flame,
 } from 'lucide-react';
 import { NewsItem } from '../types';
 import { fetchForexFactoryNews } from '../services/forexFactoryNewsService';
 import { getApiUrl } from '../utils/apiConfig';
-import { TIMEZONE_OPTIONS, formatNewsTimeWithOffset, parseNewsTimestampToMs } from '../utils/timezone';
+import { formatNewsTimeWithOffset, parseNewsTimestampToMs } from '../utils/timezone';
 import { translateNewsItem, translateSentimentLabel } from '../utils/newsTranslator';
 
 interface NewsFeedSectionProps {
-  utcOffsetHours?: number;
-  onChangeUtcOffsetHours?: (offset: number) => void;
   selectedTickers?: string[];
   onUpdateSelectedTickers?: (tickers: string[]) => void;
   newsSource?: 'forexfactory' | 'yahoo' | 'all';
@@ -425,25 +420,13 @@ function itemMatchesSearchQuery(item: NewsItem, query: string): boolean {
 }
 
 export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
-  utcOffsetHours: externalOffset,
-  onChangeUtcOffsetHours,
   selectedTickers: externalSelectedTickers,
   onUpdateSelectedTickers,
   newsSource: externalNewsSource,
   onUpdateNewsSource,
 }) => {
   const { language, t } = useLanguage();
-  const defaultOffset = -new Date().getTimezoneOffset() / 60;
-  const [internalOffset, setInternalOffset] = useState<number>(defaultOffset);
-
-  const utcOffsetHours = externalOffset !== undefined ? externalOffset : internalOffset;
-  const setUtcOffsetHours = (newOffset: number) => {
-    if (onChangeUtcOffsetHours) {
-      onChangeUtcOffsetHours(newOffset);
-    } else {
-      setInternalOffset(newOffset);
-    }
-  };
+  const utcOffsetHours = -new Date().getTimezoneOffset() / 60;
 
   // Multi-source aggregation active permanently across all 5 providers
   const activeSource = 'all';
@@ -478,6 +461,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('TOUT');
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try {
@@ -501,6 +485,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
     try {
       const params = new URLSearchParams();
+      params.set('lang', language === 'en' ? 'en' : 'fr');
       if (selectedTickers.length > 0) params.set('tickers', selectedTickers.slice(0, 5).join(','));
       if (forceRefresh) params.set('refresh', '1');
       const qs = params.toString();
@@ -531,11 +516,19 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       items = [];
     }
 
-    // Sort strictly from newest to oldest by timestamp
+    // Sort: published news (<= now) newest-first, upcoming scheduled releases (> now) soonest-first
+    const nowMs = Date.now();
+    items = items.filter((item) => {
+      const ms = parseNewsTimestampToMs(item.time_published);
+      return ms > 0 && nowMs - ms <= 7 * 86400_000;
+    });
     items.sort((a, b) => {
       const timeA = parseNewsTimestampToMs(a.time_published);
       const timeB = parseNewsTimestampToMs(b.time_published);
-      return timeB - timeA;
+      const futureA = timeA > nowMs + 60_000;
+      const futureB = timeB > nowMs + 60_000;
+      if (futureA !== futureB) return futureA ? 1 : -1;
+      return futureA ? timeA - timeB : timeB - timeA;
     });
 
     setNewsList(items);
@@ -550,7 +543,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   };
 
   useEffect(() => {
-    loadNews(false);
+    loadNews(true);
     const timer = setInterval(() => {
       loadNews(false);
     }, 30000);
@@ -568,7 +561,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       window.removeEventListener('account_connected_refresh', handleForceRefresh);
       window.removeEventListener('app_force_refresh', handleForceRefresh);
     };
-  }, [selectedTickers, activeSource]);
+  }, [selectedTickers, activeSource, language]);
 
   const toggleTicker = (sym: string) => {
     const cleanSym = sym.trim().toUpperCase();
@@ -668,9 +661,13 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         return true;
       })
       .sort((a, b) => {
+        const nowMs = Date.now();
         const timeA = parseNewsTimestampToMs(a.time_published);
         const timeB = parseNewsTimestampToMs(b.time_published);
-        return timeB - timeA;
+        const futureA = timeA > nowMs + 60_000;
+        const futureB = timeB > nowMs + 60_000;
+        if (futureA !== futureB) return futureA ? 1 : -1;
+        return futureA ? timeA - timeB : timeB - timeA;
       });
   }, [newsList, activeCategoryFilter, searchQuery]);
 
@@ -683,76 +680,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
     <div className="space-y-4">
       {/* Main Control Panel */}
       <div className="glass-panel rounded-2xl p-3.5 sm:p-5 shadow-2xl space-y-4 border border-slate-800/80">
-        {/* Header Title Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-gradient-to-tr from-cyan-600 to-blue-600 rounded-xl text-white shadow-md shadow-cyan-500/20 shrink-0">
-              <Newspaper className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-black text-slate-100 text-base sm:text-lg tracking-tight flex items-center gap-2">
-                  <span>{t('news.title', 'Flux d\'Actualités Financières & Macro')}</span>
-                </h2>
-                <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1 shadow-sm">
-                  <ArrowUpDown className="w-3 h-3 text-cyan-400" />
-                  <span>{language === 'fr' ? 'Chronologique : Plus récents en tête' : 'Newest first'}</span>
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                {language === 'fr'
-                  ? 'Agrégation institutionnelle multicanale en temps réel (Google, Yahoo, CNBC, MarketWatch, Forex Factory) avec filtrage par actif et sentiment.'
-                  : 'Multi-source real-time financial aggregation (Google, Yahoo, CNBC, MarketWatch, Forex Factory) with asset filtering and sentiment tags.'}
-              </p>
-              <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span> Google Finance
-                </span>
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/30 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse"></span> Yahoo Finance
-                </span>
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></span> CNBC & MarketWatch
-                </span>
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse"></span> Forex Factory
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-            {/* Timezone Switcher */}
-            <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-lg text-xs font-mono">
-              <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
-              <select
-                value={utcOffsetHours}
-                onChange={(e) => setUtcOffsetHours(Number(e.target.value))}
-                className="bg-slate-900 border border-slate-750 text-cyan-400 font-bold rounded px-1.5 py-0.5 focus:outline-none focus:border-cyan-500 text-xs"
-              >
-                {TIMEZONE_OPTIONS.map((tz) => (
-                  <option key={tz.label} value={tz.offsetHours}>
-                    {tz.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {lastRefreshed && (
-              <span className="text-xs font-mono text-slate-400 hidden sm:inline">
-                {t('news.updatedAt', 'Mis à jour à')} <strong className="text-slate-200">{lastRefreshed}</strong>
-              </span>
-            )}
-            <button
-              onClick={() => loadNews(true)}
-              disabled={isLoading}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 text-xs font-medium transition-all"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>{t('news.refreshBtn', 'Actualiser')}</span>
-            </button>
-          </div>
-        </div>
 
         {/* Global Instrument & Symbol Search Bar */}
         <div className="space-y-2">
@@ -1000,27 +927,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         </div>
       </div>
 
-      {/* News Feed Results Header */}
-      <div className="flex flex-wrap items-center justify-between gap-1 px-1 text-xs text-slate-400 font-mono">
-        <div className="flex flex-wrap items-center gap-2">
-          <span>
-            {language === 'fr' ? "Affichage de" : "Displaying"}{' '}
-            <strong className="text-cyan-300 font-bold">{filteredNewsList.length}</strong>{' '}
-            {language === 'fr' ? "articles récents triés chronologiquement" : "recent articles chronologically sorted"}
-          </span>
-          {activeCategoryFilter !== 'TOUT' && (
-            <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-800 text-cyan-300 text-[10px] font-bold">
-              {activeCategoryFilter}
-            </span>
-          )}
-          {searchQuery.trim() && (
-            <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300 text-[10px] font-bold">
-              "{searchQuery}"
-            </span>
-          )}
-        </div>
-      </div>
-
       {/* News Cards Grid */}
       {isLoading ? (
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-12 text-center text-slate-400 space-y-3">
@@ -1083,112 +989,104 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               item.overall_sentiment_label.includes('Baissier');
             const { timeDisplay, dateDisplay, relativeDisplay } = formatNewsTimeWithOffset(
               item.time_published,
-              utcOffsetHours
+              utcOffsetHours,
+              language === 'en' ? 'en' : 'fr'
             );
 
+            const hasValidImage = Boolean(item.banner_image && !failedImages[item.banner_image]);
+
             return (
-              <div
+              <article
                 key={item.id}
-                className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl p-3 sm:p-4 shadow-lg transition-all flex flex-col justify-between space-y-3 group min-w-0"
+                className="bg-slate-900 border border-slate-800 hover:border-cyan-500/40 rounded-xl shadow-lg transition-all flex flex-col justify-between overflow-hidden group min-w-0"
               >
-                <div className="space-y-2 min-w-0">
-                  {/* Banner & Header with Source, Relative time, Exact Time & Sentiment */}
-                  <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {(() => {
-                        const s = (item.source || '').toLowerCase();
-                        let badgeClass = 'bg-slate-800 text-cyan-400 border-slate-700';
-                        let dot = '🟢';
-                        let label = item.source || 'News';
-
-                        if (s.includes('google')) {
-                          badgeClass = 'bg-blue-500/15 text-blue-300 border-blue-500/40';
-                          dot = '🔵';
-                          label = 'Google Finance';
-                        } else if (s.includes('forex factory')) {
-                          badgeClass = 'bg-rose-500/15 text-rose-300 border-rose-500/40';
-                          dot = '🔴';
-                          label = 'Forex Factory';
-                        } else if (s.includes('yahoo')) {
-                          badgeClass = 'bg-purple-500/15 text-purple-300 border-purple-500/40';
-                          dot = '🟣';
-                          label = 'Yahoo Finance';
-                        } else if (s.includes('cnbc')) {
-                          badgeClass = 'bg-sky-500/15 text-sky-300 border-sky-500/40';
-                          dot = '🔵';
-                          label = 'CNBC Markets';
-                        } else if (s.includes('marketwatch')) {
-                          badgeClass = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
-                          dot = '🟢';
-                          label = 'MarketWatch';
-                        } else if (s.includes('msn') || s.includes('microsoft')) {
-                          badgeClass = 'bg-sky-500/15 text-sky-300 border-sky-500/40';
-                          dot = '🔵';
-                          label = 'MSN Money';
-                        } else if (s.includes('bloomberg') || s.includes('reuters') || s.includes('wsj')) {
-                          badgeClass = 'bg-amber-500/15 text-amber-300 border-amber-500/40';
-                          dot = '🟡';
+                <div className="flex flex-col min-w-0">
+                  {/* Real Article Thumbnail Photo */}
+                  {hasValidImage && item.banner_image && (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block relative w-full aspect-[16/9] bg-slate-950 overflow-hidden border-b border-slate-800/80"
+                    >
+                      <img
+                        src={item.banner_image}
+                        alt={item.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImages((prev) =>
+                            prev[item.banner_image!] ? prev : { ...prev, [item.banner_image!]: true }
+                          )
                         }
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    </a>
+                  )}
 
-                        return (
-                          <span
-                            className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border flex items-center gap-1 ${badgeClass}`}
-                          >
-                            <span>{dot}</span>
-                            <span>{label}</span>
-                          </span>
-                        );
-                      })()}
-
-                      {relativeDisplay && (
-                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-800/60 flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-cyan-400" />
-                          <span>{relativeDisplay}</span>
+                  <div className="p-4 pb-3 space-y-2.5 min-w-0">
+                    {/* Clean Unboxed Metadata Row */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <span className="font-semibold text-slate-300">
+                          {item.source || 'News'}
                         </span>
-                      )}
+                        {relativeDisplay && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-600">·</span>
+                            <span className="tabular-nums">{relativeDisplay}</span>
+                          </>
+                        )}
+                        {timeDisplay && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-600 hidden sm:inline">·</span>
+                            <span className="hidden sm:inline tabular-nums text-slate-500">
+                              {dateDisplay} {language === 'fr' ? 'à' : 'at'} {timeDisplay}
+                            </span>
+                          </>
+                        )}
+                      </div>
 
-                      {timeDisplay && (
-                        <span className="text-[10px] font-mono text-slate-400 hidden sm:flex items-center gap-1 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                          <span>
-                            {dateDisplay} {language === 'fr' ? 'à' : 'at'} {timeDisplay}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
                       <span
-                        className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border flex items-center gap-1 ${
+                        className={`text-[11px] font-medium flex items-center gap-1 shrink-0 ${
                           isBullish
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                            ? 'text-emerald-400'
                             : isBearish
-                            ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
-                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                            ? 'text-rose-400'
+                            : 'text-slate-400'
                         }`}
                       >
                         {isBullish ? (
-                          <TrendingUp className="w-3 h-3 text-emerald-400" />
+                          <TrendingUp className="w-3.5 h-3.5" />
                         ) : isBearish ? (
-                          <TrendingDown className="w-3 h-3 text-rose-400" />
+                          <TrendingDown className="w-3.5 h-3.5" />
                         ) : null}
                         <span>{translateSentimentLabel(item.overall_sentiment_label, language as 'fr' | 'en')}</span>
                       </span>
                     </div>
+
+                    {/* Clickable Title */}
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block"
+                    >
+                      <h3 className="font-semibold text-slate-100 text-[15px] sm:text-base group-hover:text-cyan-400 transition-colors leading-snug break-words">
+                        {item.title}
+                      </h3>
+                    </a>
+
+                    {/* Summary */}
+                    <p className="text-[13px] text-slate-300/90 line-clamp-2 leading-relaxed break-words">
+                      {item.summary}
+                    </p>
                   </div>
-
-                  {/* Title */}
-                  <h3 className="font-bold text-slate-100 text-sm group-hover:text-cyan-300 transition-colors leading-snug break-words">
-                    {item.title}
-                  </h3>
-
-                  {/* Summary */}
-                  <p className="text-xs text-slate-400 line-clamp-3 leading-relaxed break-words">
-                    {item.summary}
-                  </p>
                 </div>
 
                 {/* Footer Badges & External Link */}
-                <div className="pt-2 border-t border-slate-850 flex flex-wrap items-center justify-between text-[11px] gap-2">
+                <div className="px-3 sm:px-4 pb-3 sm:pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between text-[11px] gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {item.ticker_sentiment &&
                       item.ticker_sentiment.slice(0, 4).map((ts) => {
@@ -1229,7 +1127,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>

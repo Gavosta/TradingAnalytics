@@ -36,8 +36,6 @@ import {
   X,
   Search,
   RefreshCw,
-  UserCheck,
-  Cloud,
   Coins,
   LineChart,
   ShieldCheck,
@@ -565,68 +563,6 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
         </div>
       )}
 
-      {/* User Account & Sync Status Banner */}
-      <div className="glass-panel rounded-2xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xl border border-slate-800/80">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 shrink-0">
-            <Cloud className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-200">{t('portfolio.userSync', 'Synchronisation Compte Utilisateur')}</span>
-              <span
-                className={`flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold border ${
-                  syncStatus === 'synced' || currentUser
-                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full animate-pulse ${
-                    syncStatus === 'synced' || currentUser ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
-                />
-                {syncStatus === 'synced'
-                  ? t('portfolio.firestoreActive', 'Firestore Actif')
-                  : currentUser
-                  ? 'Session Active'
-                  : 'Stockage Local'}
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2">
-              <span className="truncate max-w-[250px]">
-                {currentUser ? currentUser.email || currentUser.displayName || t('portfolio.userLoggedIn', 'Utilisateur Connecté') : t('portfolio.localSession', 'Session Locale Enregistrée')}
-              </span>
-              {lastSyncedAt && (
-                <span className="text-[10px] font-mono text-slate-500">
-                  • {t('portfolio.sync', 'Synchro:')} {lastSyncedAt.toLocaleTimeString()}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-          <button
-            onClick={handleManualSync}
-            disabled={isSyncing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 font-medium text-xs border border-slate-700 transition-all active:scale-95"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-cyan-400' : ''}`} />
-            <span>{t('portfolio.updateBtn', 'Mettre à Jour')}</span>
-          </button>
-          {!currentUser && onOpenAuthModal && (
-            <button
-              onClick={onOpenAuthModal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold text-xs border border-emerald-500/30 transition-all"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>{t('portfolio.loginBtn', 'Se Connecter')}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Header Banner & Currency Switcher Toolbar */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-6 relative overflow-hidden shadow-xl space-y-4 sm:space-y-5">
         <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -715,7 +651,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
             <button
               onClick={() => handleOpenAdd()}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-emerald-500/20 transition-all hover:scale-[1.02] active:scale-95 shrink-0"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-slate-50 font-semibold text-xs px-4 py-2.5 rounded-lg transition-colors shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Ajouter un Actif</span>
@@ -873,7 +809,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                   <XAxis dataKey="symbol" stroke="#64748b" tick={{ fontSize: 11 }} />
                   <YAxis stroke="#64748b" tick={{ fontSize: 11 }} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '12px' }}
+                    contentStyle={{ backgroundColor: '#161b22', borderColor: '#30363d', borderRadius: '0.5rem', fontSize: '12px', color: '#e6edf3' }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
                   <Bar dataKey="Valeur" name="Valeur Live" fill="#10b981" radius={[6, 6, 0, 0]} />
@@ -905,7 +841,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                 <XAxis dataKey="month" stroke="#64748b" tick={{ fontSize: 11 }} />
                 <YAxis stroke="#64748b" tick={{ fontSize: 11 }} />
                 <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '12px' }}
+                  contentStyle={{ backgroundColor: '#161b22', borderColor: '#30363d', borderRadius: '0.5rem', fontSize: '12px', color: '#e6edf3' }}
                 />
                 <Bar dataKey="Dividendes" fill="#10b981" radius={[6, 6, 0, 0]} />
               </BarChart>
@@ -942,7 +878,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '12px' }}
+                      contentStyle={{ backgroundColor: '#161b22', borderColor: '#30363d', borderRadius: '0.5rem', fontSize: '12px', color: '#e6edf3' }}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -1798,7 +1734,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                       <ShieldCheck className="w-3.5 h-3.5" /> Sécurité des clés API :
                     </div>
                     <p>
-                      Vos clés d'API sont chiffrées localement et en base de données Firestore. Utilisez uniquement des clés API avec permission <strong>Lecture seule (Read-Only)</strong> pour des raisons de sécurité.
+                      Vos données de portefeuille sont stockées uniquement dans votre Google Drive. Utilisez uniquement des clés API avec permission <strong>Lecture seule (Read-Only)</strong> pour des raisons de sécurité.
                     </p>
                   </div>
                 </div>

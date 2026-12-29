@@ -466,24 +466,13 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
                 onClick={() => setSelectedCategory(cat.key)}
                 className={`text-xs px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap border transition-all ${
                   selectedCategory === cat.key
-                    ? 'bg-gradient-to-r from-cyan-500 to-blue-600 border-cyan-400 text-slate-950 font-extrabold shadow-md shadow-cyan-500/20'
-                    : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    ? 'bg-cyan-600 border-cyan-500 text-slate-50 font-semibold'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-slate-100 hover:border-slate-700'
                 }`}
               >
                 {language === 'fr' ? cat.labelFr : cat.labelEn}
               </button>
             ))}
-          </div>
-
-          {/* Stream & Decision Engine Sync Badge */}
-          <div className="hidden xl:flex items-center gap-2 pl-2 border-l border-slate-800 shrink-0">
-            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-xl">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              <span>{language === 'fr' ? 'Flux & Décisions Synchronisés' : 'Stream & Decisions Synced'}</span>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400 bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-700">
-              {activeProvider}
-            </span>
           </div>
         </div>
       </div>
@@ -616,7 +605,7 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
 
                   {/* Active Indicator Bar */}
                   {isSelected && (
-                    <div className="absolute bottom-0 left-3 right-3 h-0.5 bg-gradient-to-r from-cyan-400 to-emerald-400 rounded-full" />
+                    <div className="absolute bottom-0 left-3 right-3 h-0.5 bg-cyan-400 rounded-full" />
                   )}
                 </div>
               );

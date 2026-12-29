@@ -16,12 +16,24 @@ import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
 import { TradingJournalSection } from './components/TradingJournalSection';
 import { StockPortfolioSection } from './components/StockPortfolioSection';
-import { EconomicDataSection } from './components/EconomicDataSection';
+import { EconomicDataSection, MacroEvent } from './components/EconomicDataSection';
 import { NewsFeedSection } from './components/NewsFeedSection';
 import { DailyWealthMindsetCard } from './components/DailyWealthMindsetCard';
 import { MacroBasicsForDummiesCard } from './components/MacroBasicsForDummiesCard';
 import { TaxOptimizationSection } from './components/TaxOptimizationSection';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
+import { NotificationsModal } from './components/NotificationsModal';
+import {
+  checkNotificationPermission,
+  ensureNotificationChannels,
+  loadNotificationPrefs,
+  NotificationPrefs,
+  notifyFavoriteNews,
+  requestNotificationPermission,
+  saveNotificationPrefs,
+  sendTestNotification,
+  syncMacroNotifications,
+} from './services/notificationsService';
 import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
 import { fetchUnifiedCandles, fetchPublicQuotes, FeedSourceType } from './services/unifiedMarketData';
 import {
@@ -824,13 +836,25 @@ export default function App() {
 
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
   const [liveMacroEvents, setLiveMacroEvents] = useState<EconomicCalendarEvent[]>([]);
+  const [allLiveMacroEvents, setAllLiveMacroEvents] = useState<MacroEvent[]>([]);
   const [liveNewsItems, setLiveNewsItems] = useState<NewsItem[]>([]);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
+  const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'prompt'>('prompt');
+  const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
+  const [scheduledMacroCount, setScheduledMacroCount] = useState(0);
 
-  // Fetch live Forex Factory events for Decision Engine confluence
+  // Initialize notification channels & check permission on mount
+  useEffect(() => {
+    ensureNotificationChannels();
+    checkNotificationPermission().then(setNotifPermission);
+  }, []);
+
+  // Fetch live Forex Factory events for Decision Engine confluence & Android macro notifications
   const loadLiveMacroSummary = useCallback(async (forceRefresh = false) => {
     try {
       const result = await fetchForexFactoryEvents(forceRefresh);
       if (result && Array.isArray(result.events) && result.events.length > 0) {
+        setAllLiveMacroEvents(result.events);
         const mapped: EconomicCalendarEvent[] = result.events
           .filter((e) => e.impact === 'FORT' || e.impact === 'MOYEN')
           .slice(0, 10)
@@ -996,6 +1020,64 @@ export default function App() {
       clearInterval(geoNewsInterval);
     };
   }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews]);
+
+  // Sync scheduled Android notifications whenever macro events, selected impacts/currencies, or prefs change
+  useEffect(() => {
+    let active = true;
+    syncMacroNotifications(
+      allLiveMacroEvents,
+      macroImpacts,
+      macroCurrencies,
+      notifPrefs,
+      language === 'en' ? 'en' : 'fr'
+    ).then((count) => {
+      if (active) setScheduledMacroCount(count);
+    });
+    return () => {
+      active = false;
+    };
+  }, [allLiveMacroEvents, macroImpacts, macroCurrencies, notifPrefs, language]);
+
+  // Fire Android / Web notifications for newly published news matching selected favorites
+  useEffect(() => {
+    if (liveNewsItems.length === 0) return;
+    notifyFavoriteNews(
+      liveNewsItems,
+      shortcutSymbols,
+      assetsRef.current,
+      notifPrefs,
+      language === 'en' ? 'en' : 'fr'
+    );
+  }, [liveNewsItems, shortcutSymbols, notifPrefs, language]);
+
+  const handleToggleNotificationsMaster = useCallback(async () => {
+    if (!notifPrefs.enabled) {
+      const granted = await requestNotificationPermission();
+      setNotifPermission(granted ? 'granted' : 'denied');
+      if (!granted) return;
+      const next = { ...notifPrefs, enabled: true };
+      setNotifPrefs(next);
+      saveNotificationPrefs(next);
+    } else {
+      const next = { ...notifPrefs, enabled: false };
+      setNotifPrefs(next);
+      saveNotificationPrefs(next);
+    }
+  }, [notifPrefs]);
+
+  const handleUpdateNotificationPrefs = useCallback((patch: Partial<NotificationPrefs>) => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveNotificationPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleSendTestNotification = useCallback(async () => {
+    const ok = await sendTestNotification(language === 'en' ? 'en' : 'fr');
+    setNotifPermission(ok ? 'granted' : await checkNotificationPermission());
+    return ok;
+  }, [language]);
 
   // Global manual + app-open/focus refresh coordinator (refreshes Markets, News & Macro together)
   const lastFocusRefreshRef = useRef<number>(Date.now());
@@ -1336,6 +1418,8 @@ export default function App() {
         driveConnected={driveConnected}
         driveStatus={driveStatus}
         driveLastBackupAt={driveLastBackupAt}
+        onOpenNotifications={() => setIsNotifModalOpen(true)}
+        notificationsEnabled={notifPrefs.enabled && notifPermission === 'granted'}
       />
 
       {/* Main Container */}
@@ -1468,6 +1552,19 @@ export default function App() {
         onRestoreNow={handleRestoreFromDrive}
         onDeleteBackup={handleDeleteDriveBackup}
         onSignOut={handleSignOutDrive}
+      />
+      <NotificationsModal
+        isOpen={isNotifModalOpen}
+        onClose={() => setIsNotifModalOpen(false)}
+        prefs={notifPrefs}
+        permissionStatus={notifPermission}
+        selectedImpacts={macroImpacts}
+        selectedCurrencies={macroCurrencies}
+        favoriteSymbols={shortcutSymbols}
+        scheduledMacroCount={scheduledMacroCount}
+        onToggleMaster={handleToggleNotificationsMaster}
+        onUpdatePrefs={handleUpdateNotificationPrefs}
+        onSendTest={handleSendTestNotification}
       />
       <OfflineIndicator />
     </div>

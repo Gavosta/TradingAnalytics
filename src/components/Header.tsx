@@ -9,6 +9,7 @@ import {
   RefreshCw,
   LayoutDashboard,
   Landmark,
+  Bell,
 } from 'lucide-react';
 import { Asset, Timeframe } from '../types';
 import { FeedSourceType } from '../services/unifiedMarketData';
@@ -46,6 +47,8 @@ interface HeaderProps {
   driveConnected?: boolean;
   driveStatus?: 'idle' | 'saving' | 'saved' | 'restoring' | 'error' | 'expired';
   driveLastBackupAt?: Date | null;
+  onOpenNotifications?: () => void;
+  notificationsEnabled?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -78,6 +81,8 @@ export const Header: React.FC<HeaderProps> = ({
   driveConnected = false,
   driveStatus = 'idle',
   driveLastBackupAt,
+  onOpenNotifications,
+  notificationsEnabled = false,
 }) => {
   const { language, setLanguage, t } = useLanguage();
 
@@ -146,6 +151,30 @@ export const Header: React.FC<HeaderProps> = ({
                     ? (language === 'fr' ? 'Actualisation...' : 'Refreshing...')
                     : (language === 'fr' ? 'Actualiser' : 'Refresh')}
                 </span>
+              </button>
+            )}
+
+            {/* Notifications Button (Android / Web Alerts) */}
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-bold transition-all min-h-[36px] min-w-[36px] ${
+                  notificationsEnabled
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-500'
+                }`}
+                title={
+                  language === 'fr'
+                    ? 'Notifications Macro & Actualités Favoris'
+                    : 'Macro & Favorite News Notifications'
+                }
+                aria-label={language === 'fr' ? 'Notifications' : 'Notifications'}
+              >
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+                {notificationsEnabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute top-1.5 right-1.5" />
+                )}
               </button>
             )}
 

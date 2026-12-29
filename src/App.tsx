@@ -662,6 +662,10 @@ export default function App() {
             ? language === 'fr'
               ? 'Popup bloqué par le navigateur. Autorisez les popups pour connecter Google Drive.'
               : 'Pop-up blocked by browser. Please allow pop-ups to connect Google Drive.'
+            : err?.code === 'auth/unauthorized-domain'
+            ? language === 'fr'
+              ? `Domaine non autorisé dans Firebase Auth (${window.location.hostname}). Ajoutez-le dans Firebase Console → Authentication → Settings → Authorized domains.`
+              : `Unauthorized domain in Firebase Auth (${window.location.hostname}). Add it in Firebase Console → Authentication → Settings → Authorized domains.`
             : err?.message || 'Impossible de connecter Google Drive.';
         setDriveError(msg);
         setAuthNotice(msg);

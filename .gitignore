@@ -27,3 +27,7 @@ ios/App/*.xcworkspace/xcuserdata/
 ios/App/*.xcodeproj/xcuserdata/
 *.ipa
 *.xcarchive
+
+# Temporary chat attachments / screenshots
+public/assets/aistudio/
+

@@ -6,6 +6,26 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      build_ios:
+        description: 'Compiler aussi Apple iOS (.ipa)'
+        type: boolean
+        required: false
+        default: true
+      ios_runner:
+        description: 'Runner macOS pour le build iOS'
+        type: choice
+        required: false
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26
+          - macos-15
+          - macos-latest
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -50,6 +70,7 @@ jobs:
     name: Build Android (.apk)
     needs: compute-version
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -123,7 +144,9 @@ jobs:
   build-apple-ios:
     name: Build Apple iOS (.ipa / Xcode)
     needs: compute-version
-    runs-on: macos-15
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_ios }}
+    runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -140,7 +163,7 @@ jobs:
           fi
           pod --version
 
-      - name: Install dependencies (macOS ARM64 clean install)
+      - name: Install dependencies (macOS clean install)
         run: |
           rm -rf node_modules package-lock.json
           npm install
@@ -164,10 +187,8 @@ jobs:
         env:
           LANG: en_US.UTF-8
         run: |
-          if [ -f "Podfile" ] && [ ! -d "Pods" ]; then
-            pod install --repo-update
-          elif [ -f "Podfile" ]; then
-            pod install
+          if [ -f "Podfile" ]; then
+            pod install || pod install --repo-update
           fi
 
       - name: Build iOS App (unsigned for CI / sideloading)

@@ -24,14 +24,17 @@ import { TaxOptimizationSection } from './components/TaxOptimizationSection';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
 import { NotificationsModal } from './components/NotificationsModal';
 import {
+  checkExactAlarmPermission,
   checkNotificationPermission,
   ensureNotificationChannels,
   loadNotificationPrefs,
   NotificationPrefs,
   notifyFavoriteNews,
+  requestExactAlarmPermission,
   requestNotificationPermission,
   saveNotificationPrefs,
   sendTestNotification,
+  syncBackgroundNewsConfig,
   syncMacroNotifications,
 } from './services/notificationsService';
 import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
@@ -54,6 +57,7 @@ import {
   deleteDriveBackupFile,
   DriveAuthError,
   DriveBackupFileInfo,
+  hasMeaningfulWorkspaceData,
   initPersistentDriveAuth,
   loadFromGoogleDrive,
   restoreFromGoogleDrive,
@@ -220,6 +224,7 @@ export default function App() {
   const [driveLastBackupAt, setDriveLastBackupAt] = useState<Date | null>(null);
   const [driveFileInfo, setDriveFileInfo] = useState<DriveBackupFileInfo | null>(null);
   const lastDriveSerializedRef = useRef<string>('');
+  const driveHasRealDataRef = useRef<boolean>(false);
   const driveAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tombstone IDs for cross-device deletion synchronization (persisted in Google Drive)
@@ -353,6 +358,7 @@ export default function App() {
   const [taxAssetValue, setTaxAssetValue] = useState<number>(500000);
   const [taxCashNeeded, setTaxCashNeeded] = useState<number>(100000);
   const [taxHoldInitialCapital, setTaxHoldInitialCapital] = useState<number>(100000);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
 
   const handleToggleTaxChecklist = (id: string) => {
     setTaxChecklist((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -409,6 +415,7 @@ export default function App() {
       taxAssetValue,
       taxCashNeeded,
       taxHoldInitialCapital,
+      notifPrefs,
       ...overrides,
     }),
     [
@@ -441,6 +448,7 @@ export default function App() {
       taxAssetValue,
       taxCashNeeded,
       taxHoldInitialCapital,
+      notifPrefs,
     ]
   );
 
@@ -473,7 +481,20 @@ export default function App() {
 
   // Write payload directly to Google Drive (primary cloud database) and mirror to local IndexedDB cache
   const savePayloadToDrive = useCallback(
-    async (payload: UserSavedData, serialized?: string): Promise<boolean> => {
+    async (payload: UserSavedData, serialized?: string, options?: { allowEmptyOverwrite?: boolean }): Promise<boolean> => {
+      // Safety guard: never silently overwrite a non-empty Drive backup with empty fresh-install defaults
+      const hasDeletions =
+        (Array.isArray(payload.deletedJournalIds) && payload.deletedJournalIds.length > 0) ||
+        (Array.isArray(payload.deletedPortfolioIds) && payload.deletedPortfolioIds.length > 0);
+      if (
+        !options?.allowEmptyOverwrite &&
+        driveHasRealDataRef.current &&
+        !hasDeletions &&
+        !hasMeaningfulWorkspaceData(payload, DEFAULT_SHORTCUT_SYMBOLS)
+      ) {
+        return false;
+      }
+
       const key = serialized ?? serializeSyncPayload(payload);
       const uid = currentUser?.uid || 'gdrive';
       setDriveError(null);
@@ -495,6 +516,9 @@ export default function App() {
         const now = new Date(fileInfo.modifiedTime || Date.now());
         lastSavedDataRef.current = key;
         lastDriveSerializedRef.current = key;
+        if (hasMeaningfulWorkspaceData(payload, DEFAULT_SHORTCUT_SYMBOLS)) {
+          driveHasRealDataRef.current = true;
+        }
         setDriveFileInfo(fileInfo);
         setDriveLastBackupAt(now);
         setLastSyncedAt(now);
@@ -647,6 +671,20 @@ export default function App() {
       if (typeof savedData.taxAssetValue === 'number') setTaxAssetValue(savedData.taxAssetValue);
       if (typeof savedData.taxCashNeeded === 'number') setTaxCashNeeded(savedData.taxCashNeeded);
       if (typeof savedData.taxHoldInitialCapital === 'number') setTaxHoldInitialCapital(savedData.taxHoldInitialCapital);
+      if (savedData.notifPrefs && typeof savedData.notifPrefs === 'object') {
+        const nextNotif: NotificationPrefs = {
+          enabled: Boolean(savedData.notifPrefs.enabled),
+          macroEnabled: savedData.notifPrefs.macroEnabled !== false,
+          macroLeadMinutes: savedData.notifPrefs.macroLeadMinutes || 15,
+          newsEnabled: savedData.notifPrefs.newsEnabled !== false,
+        };
+        setNotifPrefs(nextNotif);
+        saveNotificationPrefs(nextNotif);
+      }
+
+      if (hasMeaningfulWorkspaceData(savedData, DEFAULT_SHORTCUT_SYMBOLS)) {
+        driveHasRealDataRef.current = true;
+      }
 
       const syncedSnapshot = buildSyncPayload({
         ...savedData,
@@ -695,6 +733,7 @@ export default function App() {
     setLastSyncedAt(null);
     lastSavedDataRef.current = '';
     lastDriveSerializedRef.current = '';
+    driveHasRealDataRef.current = false;
     isDriveDataLoadedRef.current = false;
   }, [currentYearMonth]);
 
@@ -711,13 +750,19 @@ export default function App() {
   }, [applyCloudDataToState, buildSyncPayload, serializeSyncPayload, handleDriveAuthExpired]);
 
   const silentlyHydrateDriveData = useCallback(async (uid: string) => {
+    if (driveAutoSaveTimerRef.current) {
+      clearTimeout(driveAutoSaveTimerRef.current);
+      driveAutoSaveTimerRef.current = null;
+    }
+    isDriveDataLoadedRef.current = false;
     setDriveStatus('restoring');
     setSyncStatus('syncing');
     try {
-      const { payload, fileInfo } = await loadFromGoogleDrive();
+      const { payload, fileInfo } = await loadFromGoogleDrive(DEFAULT_SHORTCUT_SYMBOLS);
       setDriveFileInfo(fileInfo);
 
       if (payload?.data) {
+        driveHasRealDataRef.current = hasMeaningfulWorkspaceData(payload.data, DEFAULT_SHORTCUT_SYMBOLS);
         applyCloudDataRef.current(payload.data, true);
         const syncedDate = new Date(fileInfo?.modifiedTime || payload.backedUpAt || Date.now());
         setDriveLastBackupAt(syncedDate);
@@ -732,15 +777,18 @@ export default function App() {
           driveModifiedTime: fileInfo?.modifiedTime,
         });
       } else {
+        driveHasRealDataRef.current = false;
         const baseline = serializeSyncPayloadRef.current(buildSyncPayloadRef.current());
         lastSavedDataRef.current = baseline;
         lastDriveSerializedRef.current = baseline;
         setDriveStatus('idle');
         setSyncStatus('idle');
       }
+      setDriveConnected(true);
       isDriveDataLoadedRef.current = true;
       window.dispatchEvent(new CustomEvent('account_connected_refresh'));
     } catch (err: any) {
+      isDriveDataLoadedRef.current = true;
       if (err instanceof DriveAuthError || err?.status === 401) {
         handleDriveAuthExpiredRef.current();
       } else {
@@ -783,7 +831,6 @@ export default function App() {
           setIsCheckingAuth(false);
 
           if (accessToken) {
-            setDriveConnected(true);
             await silentlyHydrateDriveData(signedInUser.uid);
           } else {
             setDriveConnected(false);
@@ -821,7 +868,6 @@ export default function App() {
       if (document.visibilityState === 'hidden') return;
       void silentRefreshDriveToken(currentUser).then((token) => {
         if (cancelled || !token) return;
-        setDriveConnected(true);
         setDriveError(null);
         void silentlyHydrateDriveData(currentUser.uid);
       });
@@ -852,19 +898,27 @@ export default function App() {
     setAuthNotice(null);
     setIsSigningIn(true);
     try {
+      // Cancel any pending auto-save and lock hydration BEFORE loading from Drive
+      // so fresh-install defaults can NEVER overwrite an existing Google Drive backup.
+      if (driveAutoSaveTimerRef.current) {
+        clearTimeout(driveAutoSaveTimerRef.current);
+        driveAutoSaveTimerRef.current = null;
+      }
+      isDriveDataLoadedRef.current = false;
+
       const { user } = await connectGoogleDrive();
       setCurrentUser(user);
-      setDriveConnected(true);
       setNeedsAuth(false);
       setIsCheckingAuth(false);
       setDriveStatus('restoring');
       setSyncStatus('syncing');
       setIsLoadingDriveData(true);
 
-      const { payload, fileInfo } = await loadFromGoogleDrive();
+      const { payload, fileInfo } = await loadFromGoogleDrive(DEFAULT_SHORTCUT_SYMBOLS);
       setDriveFileInfo(fileInfo);
 
       if (payload?.data) {
+        driveHasRealDataRef.current = hasMeaningfulWorkspaceData(payload.data, DEFAULT_SHORTCUT_SYMBOLS);
         applyCloudDataToState(payload.data, true);
         const syncedDate = new Date(fileInfo?.modifiedTime || payload.backedUpAt || Date.now());
         setDriveLastBackupAt(syncedDate);
@@ -880,6 +934,7 @@ export default function App() {
         });
       } else {
         // First-time user: real empty workspace ready; file will be created on first change or manual save
+        driveHasRealDataRef.current = false;
         const baseline = serializeSyncPayload(buildSyncPayload());
         lastSavedDataRef.current = baseline;
         lastDriveSerializedRef.current = baseline;
@@ -889,6 +944,7 @@ export default function App() {
         setSyncStatus('idle');
       }
 
+      setDriveConnected(true);
       isDriveDataLoadedRef.current = true;
       window.dispatchEvent(new CustomEvent('account_connected_refresh'));
     } catch (err: any) {
@@ -924,7 +980,7 @@ export default function App() {
 
   const handleBackupToDriveNow = useCallback(async () => {
     const payload = buildSyncPayload();
-    const ok = await savePayloadToDrive(payload);
+    const ok = await savePayloadToDrive(payload, undefined, { allowEmptyOverwrite: true });
     if (!ok) {
       throw new Error(driveError || 'Erreur lors de la sauvegarde Google Drive.');
     }
@@ -948,17 +1004,31 @@ export default function App() {
   }, [driveConnected, buildSyncPayload, savePayloadToDrive, driveError, handleDriveAuthExpired]);
 
   const handleRestoreFromDrive = useCallback(async () => {
+    if (driveAutoSaveTimerRef.current) {
+      clearTimeout(driveAutoSaveTimerRef.current);
+      driveAutoSaveTimerRef.current = null;
+    }
     setDriveError(null);
     setDriveStatus('restoring');
     setSyncStatus('syncing');
     try {
       const backup = await restoreFromGoogleDrive();
+      driveHasRealDataRef.current = hasMeaningfulWorkspaceData(backup.data, DEFAULT_SHORTCUT_SYMBOLS);
       applyCloudDataToState(backup.data, false);
       const syncedDate = new Date(backup.backedUpAt);
       setDriveLastBackupAt(syncedDate);
       setLastSyncedAt(syncedDate);
       setDriveStatus('saved');
       setSyncStatus('synced');
+      if (currentUser?.uid) {
+        void saveLocalWorkspaceSnapshot({
+          uid: currentUser.uid,
+          data: backup.data,
+          savedAt: syncedDate.toISOString(),
+          driveFileId: driveFileInfo?.fileId,
+          driveModifiedTime: syncedDate.toISOString(),
+        });
+      }
     } catch (err: any) {
       if (err instanceof DriveAuthError || err?.status === 401) {
         handleDriveAuthExpired();
@@ -969,7 +1039,7 @@ export default function App() {
       }
       throw err;
     }
-  }, [applyCloudDataToState, handleDriveAuthExpired]);
+  }, [currentUser?.uid, driveFileInfo?.fileId, applyCloudDataToState, handleDriveAuthExpired]);
 
   const handleDeleteDriveBackup = useCallback(async () => {
     if (!driveFileInfo?.fileId) return;
@@ -1085,15 +1155,26 @@ export default function App() {
   const [liveMacroEvents, setLiveMacroEvents] = useState<EconomicCalendarEvent[]>([]);
   const [allLiveMacroEvents, setAllLiveMacroEvents] = useState<MacroEvent[]>([]);
   const [liveNewsItems, setLiveNewsItems] = useState<NewsItem[]>([]);
-  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
   const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'prompt'>('prompt');
+  const [exactAlarmStatus, setExactAlarmStatus] = useState<'granted' | 'denied' | 'unsupported'>('unsupported');
   const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
   const [scheduledMacroCount, setScheduledMacroCount] = useState(0);
 
-  // Initialize notification channels & check permission on mount
+  // Initialize notification channels & check notification + exact alarm permissions on mount & resume
   useEffect(() => {
     ensureNotificationChannels();
     checkNotificationPermission().then(setNotifPermission);
+    checkExactAlarmPermission().then(setExactAlarmStatus);
+    const onFocus = () => {
+      checkNotificationPermission().then(setNotifPermission);
+      checkExactAlarmPermission().then(setExactAlarmStatus);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
   }, []);
 
   // Fetch live Forex Factory events for Decision Engine confluence & Android macro notifications
@@ -1292,7 +1373,7 @@ export default function App() {
     };
   }, [allLiveMacroEvents, macroImpacts, macroCurrencies, notifPrefs, language]);
 
-  // Fire Android / Web notifications for newly published news matching selected favorites
+  // Fire Android / Web notifications for newly published news matching selected favorites (silent while open)
   useEffect(() => {
     if (liveNewsItems.length === 0) return;
     notifyFavoriteNews(
@@ -1303,6 +1384,17 @@ export default function App() {
       language === 'en' ? 'en' : 'fr'
     );
   }, [liveNewsItems, shortcutSymbols, notifPrefs, language]);
+
+  // Keep native Android background JobScheduler synced with latest favorites, prefs & language
+  // so favorite news alerts arrive even when the app is completely closed.
+  useEffect(() => {
+    syncBackgroundNewsConfig(
+      shortcutSymbols,
+      assetsRef.current,
+      notifPrefs,
+      language === 'en' ? 'en' : 'fr'
+    );
+  }, [shortcutSymbols, notifPrefs, language]);
 
   const handleToggleNotificationsMaster = useCallback(async () => {
     if (!notifPrefs.enabled) {
@@ -1325,6 +1417,11 @@ export default function App() {
       saveNotificationPrefs(next);
       return next;
     });
+  }, []);
+
+  const handleRequestExactAlarm = useCallback(async () => {
+    const status = await requestExactAlarmPermission();
+    setExactAlarmStatus(status);
   }, []);
 
   const handleSendTestNotification = useCallback(async () => {
@@ -1820,6 +1917,8 @@ export default function App() {
         selectedCurrencies={macroCurrencies}
         favoriteSymbols={shortcutSymbols}
         scheduledMacroCount={scheduledMacroCount}
+        exactAlarmStatus={exactAlarmStatus}
+        onRequestExactAlarm={handleRequestExactAlarm}
         onToggleMaster={handleToggleNotificationsMaster}
         onUpdatePrefs={handleUpdateNotificationPrefs}
         onSendTest={handleSendTestNotification}

@@ -33,6 +33,12 @@ export interface UserSavedData {
   taxAssetValue?: number;
   taxCashNeeded?: number;
   taxHoldInitialCapital?: number;
+  notifPrefs?: {
+    enabled: boolean;
+    macroEnabled: boolean;
+    macroLeadMinutes: 5 | 15 | 30 | 60;
+    newsEnabled: boolean;
+  };
   createdAt?: string;
   updatedAt?: string;
 }
@@ -223,6 +229,19 @@ export function normalizeUserSavedData(userId: string, raw: UserSavedData): User
 
   const taxHoldInitialCapital = clampNumber(cleaned.taxHoldInitialCapital, 0, 1_000_000_000_000);
   if (taxHoldInitialCapital !== undefined) out.taxHoldInitialCapital = taxHoldInitialCapital;
+
+  if (cleaned.notifPrefs && typeof cleaned.notifPrefs === 'object' && !Array.isArray(cleaned.notifPrefs)) {
+    const np = cleaned.notifPrefs as Record<string, any>;
+    const lead = Number(np.macroLeadMinutes);
+    const validLead: 5 | 15 | 30 | 60 =
+      lead === 5 || lead === 15 || lead === 30 || lead === 60 ? lead : 15;
+    out.notifPrefs = {
+      enabled: Boolean(np.enabled),
+      macroEnabled: np.macroEnabled !== false,
+      macroLeadMinutes: validLead,
+      newsEnabled: np.newsEnabled !== false,
+    };
+  }
 
   if (typeof cleaned.createdAt === 'string') out.createdAt = cleaned.createdAt;
   if (typeof cleaned.updatedAt === 'string') out.updatedAt = cleaned.updatedAt;

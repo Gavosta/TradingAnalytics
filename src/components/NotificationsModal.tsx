@@ -12,6 +12,8 @@ interface NotificationsModalProps {
   selectedCurrencies: string[];
   favoriteSymbols: string[];
   scheduledMacroCount: number;
+  exactAlarmStatus?: 'granted' | 'denied' | 'unsupported';
+  onRequestExactAlarm?: () => Promise<void>;
   onToggleMaster: () => Promise<void>;
   onUpdatePrefs: (patch: Partial<NotificationPrefs>) => void;
   onSendTest: () => Promise<boolean>;
@@ -28,6 +30,8 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   selectedCurrencies,
   favoriteSymbols,
   scheduledMacroCount,
+  exactAlarmStatus = 'unsupported',
+  onRequestExactAlarm,
   onToggleMaster,
   onUpdatePrefs,
   onSendTest,
@@ -129,6 +133,32 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </span>
             </div>
           )}
+
+          {exactAlarmStatus === 'denied' && prefs.enabled && prefs.macroEnabled && onRequestExactAlarm && (
+            <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px]">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <span>
+                  {isFr
+                    ? "Activez les alarmes exactes pour que les annonces macro sonnent à l'heure précise même application fermée."
+                    : 'Enable exact alarms so macro alerts fire on time even when the app is closed.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onRequestExactAlarm}
+                className="self-end px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-100 font-semibold text-[11px] transition-colors"
+              >
+                {isFr ? 'Activer alarmes exactes' : 'Enable exact alarms'}
+              </button>
+            </div>
+          )}
+
+          <div className="text-[11px] text-slate-400 px-1 leading-relaxed">
+            {isFr
+              ? 'Les alertes s’affichent en arrière-plan même app fermée, et restent silencieuses quand l’app est ouverte (pas de pop-up). Sur Samsung, réglez la batterie sur « Non restreinte » pour un délai minimal.'
+              : 'Alerts fire in the background even when closed, and stay silent with no pop-ups while the app is open. On Samsung, set battery usage to Unrestricted for fastest delivery.'}
+          </div>
 
           {/* Macro Alerts */}
           <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">

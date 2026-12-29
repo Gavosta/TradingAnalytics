@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(GoogleDriveAuthPlugin.class);
+        registerPlugin(BackgroundAlertsPlugin.class);
         super.onCreate(savedInstanceState);
 
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -79,6 +80,24 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
             }
             ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
         }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        getSharedPreferences(BackgroundNewsJobService.PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(BackgroundNewsJobService.KEY_IN_FOREGROUND, true)
+            .apply();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        getSharedPreferences(BackgroundNewsJobService.PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(BackgroundNewsJobService.KEY_IN_FOREGROUND, false)
+            .apply();
     }
 
     @Override

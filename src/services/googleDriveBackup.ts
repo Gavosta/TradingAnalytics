@@ -146,6 +146,23 @@ export function computeBackupCounts(data: UserSavedData): DriveBackupCounts {
   };
 }
 
+export function hasMeaningfulWorkspaceData(
+  data?: UserSavedData | null,
+  defaultShortcuts?: string[]
+): boolean {
+  if (!data) return false;
+  if (Array.isArray(data.journalEntries) && data.journalEntries.length > 0) return true;
+  if (Array.isArray(data.portfolioStocks) && data.portfolioStocks.length > 0) return true;
+  if (data.taxChecklist && Object.values(data.taxChecklist).some(Boolean)) return true;
+  if (Array.isArray(data.shortcutSymbols) && defaultShortcuts && defaultShortcuts.length > 0) {
+    const a = data.shortcutSymbols;
+    if (a.length !== defaultShortcuts.length || a.some((s, i) => s !== defaultShortcuts[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getDriveAccessToken(): string | null {
   return cachedDriveAccessToken;
 }
@@ -389,31 +406,42 @@ async function findOrCreateBackupFolder(): Promise<string> {
   return cachedFolderId!;
 }
 
-export async function getDriveBackupInfo(): Promise<DriveBackupFileInfo | null> {
-  if (!cachedDriveAccessToken) return null;
+async function listDriveBackupFiles(): Promise<DriveBackupFileInfo[]> {
+  if (!cachedDriveAccessToken) return [];
 
   const q = encodeURIComponent(
     `name = '${BACKUP_FILE_NAME}' and trashed = false`
   );
   const res = await driveFetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=5&spaces=drive`
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=10&spaces=drive`
   );
   if (!res.ok) {
     throw new Error(`Erreur Google Drive (${res.status}) lors de la lecture du statut.`);
   }
   const json = await res.json();
-  if (Array.isArray(json?.files) && json.files.length > 0) {
-    const file = json.files[0];
-    cachedDriveFileId = file.id;
-    return {
-      fileId: file.id,
-      name: file.name,
-      modifiedTime: file.modifiedTime,
-      sizeBytes: file.size ? Number(file.size) : undefined,
-    };
+  if (!Array.isArray(json?.files) || json.files.length === 0) {
+    return [];
   }
-  cachedDriveFileId = null;
-  return null;
+  return json.files.map((file: any) => ({
+    fileId: file.id,
+    name: file.name,
+    modifiedTime: file.modifiedTime,
+    sizeBytes: file.size ? Number(file.size) : undefined,
+  }));
+}
+
+export async function getDriveBackupInfo(): Promise<DriveBackupFileInfo | null> {
+  const files = await listDriveBackupFiles();
+  if (files.length === 0) {
+    cachedDriveFileId = null;
+    return null;
+  }
+  if (cachedDriveFileId) {
+    const match = files.find((f) => f.fileId === cachedDriveFileId);
+    if (match) return match;
+  }
+  cachedDriveFileId = files[0].fileId;
+  return files[0];
 }
 
 function buildMultipartBody(
@@ -438,40 +466,70 @@ function buildMultipartBody(
 
 /**
  * Load the application's primary data file from Google Drive.
+ * If multiple backup files with the same name exist (e.g. a fresh install created a newer empty shell),
+ * automatically prefers the newest valid backup containing real user data (journal/portfolio/favorites).
  * Returns { payload: null, fileInfo: null } for first-time users with no existing file.
  */
-export async function loadFromGoogleDrive(): Promise<{
+export async function loadFromGoogleDrive(defaultShortcuts?: string[]): Promise<{
   payload: DriveBackupPayload | null;
   fileInfo: DriveBackupFileInfo | null;
 }> {
-  const fileInfo = await getDriveBackupInfo();
-  if (!fileInfo) {
-    return { payload: null, fileInfo: null };
-  }
-
-  const res = await driveFetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileInfo.fileId)}?alt=media`
-  );
-  if (res.status === 404) {
+  const files = await listDriveBackupFiles();
+  if (files.length === 0) {
     cachedDriveFileId = null;
     return { payload: null, fileInfo: null };
   }
-  if (!res.ok) {
-    throw new Error(`Impossible de charger les données depuis Google Drive (${res.status}).`);
-  }
-
-  const parsed = await res.json();
-  if (!parsed || typeof parsed !== 'object' || !parsed.data) {
-    throw new Error('Le fichier de données Google Drive est invalide ou corrompu.');
-  }
 
   const userId = auth.currentUser?.uid || 'gdrive';
-  const payload: DriveBackupPayload = {
-    ...(parsed as DriveBackupPayload),
-    data: normalizeUserSavedData(userId, parsed.data),
-  };
+  let firstValid: { payload: DriveBackupPayload; fileInfo: DriveBackupFileInfo } | null = null;
 
-  return { payload, fileInfo };
+  for (const candidate of files) {
+    const res = await driveFetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(candidate.fileId)}?alt=media`
+    );
+    if (res.status === 404) {
+      continue;
+    }
+    if (!res.ok) {
+      if (files.length === 1) {
+        throw new Error(`Impossible de charger les données depuis Google Drive (${res.status}).`);
+      }
+      continue;
+    }
+
+    let parsed: any;
+    try {
+      parsed = await res.json();
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || !parsed.data) {
+      continue;
+    }
+
+    const payload: DriveBackupPayload = {
+      ...(parsed as DriveBackupPayload),
+      data: normalizeUserSavedData(userId, parsed.data),
+    };
+
+    if (!firstValid) {
+      firstValid = { payload, fileInfo: candidate };
+    }
+
+    // Return immediately if this candidate has real user data
+    if (hasMeaningfulWorkspaceData(payload.data, defaultShortcuts)) {
+      cachedDriveFileId = candidate.fileId;
+      return { payload, fileInfo: candidate };
+    }
+  }
+
+  if (firstValid) {
+    cachedDriveFileId = firstValid.fileInfo.fileId;
+    return firstValid;
+  }
+
+  cachedDriveFileId = null;
+  return { payload: null, fileInfo: null };
 }
 
 /**

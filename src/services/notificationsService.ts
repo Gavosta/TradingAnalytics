@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications, ScheduleOptions } from '@capacitor/local-notifications';
 import type { MacroEvent } from '../components/EconomicDataSection';
 import type { Asset, NewsItem } from '../types';
@@ -29,6 +29,28 @@ const NEWS_ID_BASE = 20000;
 const NEWS_ID_SPAN = 4999;
 const NEWS_SUMMARY_ID = 29999;
 const TEST_ID = 99999;
+
+interface BackgroundAlertsNativePlugin {
+  configure(options: {
+    enabled: boolean;
+    newsEnabled: boolean;
+    language: 'fr' | 'en';
+    favoriteRules: Array<{ symbol: string; keywords: string[] }>;
+    seenKeys?: string[];
+    seenTokens?: Array<{ sentAt: number; tokens: string[] }>;
+  }): Promise<{ scheduled: boolean }>;
+  getSeenSnapshot(): Promise<{
+    seenKeys: string[];
+    seenTokens: Array<{ sentAt: number; tokens: string[] }>;
+  }>;
+}
+
+const BackgroundAlertsNative = registerPlugin<BackgroundAlertsNativePlugin>('BackgroundAlerts');
+
+function isAppInForeground(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.visibilityState === 'visible';
+}
 
 const SEEN_TTL_MS = 7 * 24 * 3600_000; // Remember seen articles for 7 days
 const SEEN_MAX_ENTRIES = 1200;
@@ -293,6 +315,15 @@ export async function ensureNotificationChannels(): Promise<void> {
     try {
       await LocalNotifications.addListener('localNotificationReceived', (notif) => {
         if (notif.id === MACRO_SUMMARY_ID || notif.id === NEWS_SUMMARY_ID) return;
+        // Never show popup notifications while the app is open in the foreground (except explicit test button)
+        if (isAppInForeground() && notif.id !== TEST_ID) {
+          setTimeout(() => {
+            LocalNotifications.removeDeliveredNotifications({
+              notifications: [{ id: notif.id, title: '', body: '' }],
+            }).catch(() => {});
+          }, 150);
+          return;
+        }
         const type = notif.extra?.type;
         if (type === 'macro') {
           postGroupSummary('macro', lastNotificationLanguage).catch(() => {});
@@ -388,6 +419,30 @@ export async function requestNotificationPermission(): Promise<boolean> {
     }
   }
   return false;
+}
+
+export async function checkExactAlarmPermission(): Promise<'granted' | 'denied' | 'unsupported'> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return 'unsupported';
+  }
+  try {
+    const res = await LocalNotifications.checkExactNotificationSetting();
+    return res.exact_alarm === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export async function requestExactAlarmPermission(): Promise<'granted' | 'denied' | 'unsupported'> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return 'unsupported';
+  }
+  try {
+    const res = await LocalNotifications.changeExactNotificationSetting();
+    return res.exact_alarm === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'denied';
+  }
 }
 
 function parseEventTimestampMs(evt: MacroEvent): number | null {
@@ -811,8 +866,73 @@ function findMatchedFavorites(item: NewsItem, favorites: string[], assets: Asset
 }
 
 /**
- * Checks incoming live news against the user's selected favorite symbols and fires
- * immediate Android (or Web) notifications for newly published matches only.
+ * Syncs favorite asset matching rules, notification prefs, language, and dedup keys
+ * to Android's native JobService so favorite news alerts fire even when the app is closed.
+ */
+export async function syncBackgroundNewsConfig(
+  favoriteSymbols: string[],
+  assets: Asset[],
+  prefs: NotificationPrefs,
+  language: 'fr' | 'en' = 'fr'
+): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+  try {
+    const now = Date.now();
+    loadRecentSentTokens(now);
+    const { map: seen } = loadSeenNewsMap();
+    const favoriteRules = favoriteSymbols
+      .map((symbol) => ({ symbol, keywords: getKeywordsForSymbol(symbol, assets) }))
+      .filter((r) => r.keywords.length > 0);
+
+    await BackgroundAlertsNative.configure({
+      enabled: prefs.enabled,
+      newsEnabled: prefs.newsEnabled,
+      language,
+      favoriteRules,
+      seenKeys: Array.from(seen.keys()).slice(-SEEN_MAX_ENTRIES),
+      seenTokens: memoryRecentSentTokens.slice(-TOKENS_MAX_ENTRIES).map((entry) => ({
+        sentAt: entry.sentAt,
+        tokens: Array.from(entry.tokens),
+      })),
+    });
+  } catch (err) {
+    console.warn('Background alerts sync notice:', err);
+  }
+}
+
+/**
+ * Merges seen keys/tokens recorded by the native Android background job while the app was closed
+ * so reopening the app never duplicates already-sent notifications.
+ */
+async function mergeNativeBackgroundSeen(now: number, seen: Map<string, number>): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+  try {
+    const snap = await BackgroundAlertsNative.getSeenSnapshot();
+    if (Array.isArray(snap?.seenKeys)) {
+      for (const k of snap.seenKeys) {
+        if (typeof k === 'string' && k && !seen.has(k)) {
+          seen.set(k, now);
+        }
+      }
+    }
+    if (Array.isArray(snap?.seenTokens)) {
+      for (const entry of snap.seenTokens) {
+        const sentAt = Number(entry?.sentAt);
+        const toks = Array.isArray(entry?.tokens) ? entry.tokens : [];
+        if (Number.isFinite(sentAt) && now - sentAt <= TOKENS_TTL_MS && toks.length >= 4) {
+          memoryRecentSentTokens.push({ tokens: new Set<string>(toks), sentAt });
+        }
+      }
+    }
+  } catch {
+    // ignore if older APK lacks BackgroundAlerts plugin
+  }
+}
+
+/**
+ * Checks incoming live news against the user's selected favorite symbols, updates dedup sets
+ * (synced with native Android background JobService), and NEVER shows popup notifications
+ * while the app is open in the foreground.
  */
 export async function notifyFavoriteNews(
   newsItems: NewsItem[],
@@ -829,6 +949,7 @@ export async function notifyFavoriteNews(
     const now = Date.now();
     loadRecentSentTokens(now);
     const { map: seen, isFirstRun } = loadSeenNewsMap();
+    await mergeNativeBackgroundSeen(now, seen);
 
     // First run: seed existing canonical keys silently so user is never flooded with old news
     if (isFirstRun) {
@@ -842,15 +963,20 @@ export async function notifyFavoriteNews(
       }
       saveSeenNewsMap(seen);
       saveRecentSentTokens(now);
+      void syncBackgroundNewsConfig(favoriteSymbols, assets, prefs, language);
       return 0;
     }
 
-    if (!prefs.enabled || !prefs.newsEnabled || favoriteSymbols.length === 0) {
+    const suppressForegroundPopup = isAppInForeground();
+
+    if (!prefs.enabled || !prefs.newsEnabled || favoriteSymbols.length === 0 || suppressForegroundPopup) {
       for (const item of newsItems) {
         const { allKeys } = getItemDedupKeys(item);
         allKeys.forEach((k) => seen.set(k, now));
       }
       saveSeenNewsMap(seen);
+      saveRecentSentTokens(now);
+      void syncBackgroundNewsConfig(favoriteSymbols, assets, prefs, language);
       return 0;
     }
 
@@ -888,6 +1014,7 @@ export async function notifyFavoriteNews(
 
     saveSeenNewsMap(seen);
     saveRecentSentTokens(now);
+    void syncBackgroundNewsConfig(favoriteSymbols, assets, prefs, language);
 
     if (newMatches.length === 0) return 0;
     const toSend = newMatches.slice(0, 3);

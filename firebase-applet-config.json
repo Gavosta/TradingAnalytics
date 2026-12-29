@@ -1,12 +1,11 @@
 {
-  "projectId": "gen-lang-client-0030947251",
-  "appId": "1:198460190608:web:f800c81ceab167a3714d15",
-  "apiKey": "AIzaSyBe8U5kKjvKzK4kL03IwoyNaOfQ0BapE6A",
-  "authDomain": "gen-lang-client-0030947251.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-tradinganalytics-4f7462bd-c235-4a41-8f01-c19f057cfafc",
-  "storageBucket": "gen-lang-client-0030947251.firebasestorage.app",
-  "messagingSenderId": "198460190608",
+  "projectId": "kigo-516700",
+  "appId": "1:111769230495:web:5f04bbaf3e4b2d290316aa",
+  "apiKey": "AIzaSyCXJ7RmsYACSWkPpC8Szf0jWSFOp2pbgSw",
+  "authDomain": "kigo-516700.firebaseapp.com",
+  "storageBucket": "kigo-516700.firebasestorage.app",
+  "messagingSenderId": "111769230495",
   "measurementId": "",
-  "oAuthClientId": "198460190608-pu72qipfer035n6oa9qfm2tqc5260qbe.apps.googleusercontent.com",
+  "oAuthClientId": "111769230495-6tmpf2m3gkov57vmg18ipp7kp713rnc8.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

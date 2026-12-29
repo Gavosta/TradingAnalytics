@@ -23,7 +23,7 @@ import { MacroBasicsForDummiesCard } from './components/MacroBasicsForDummiesCar
 import { TaxOptimizationSection } from './components/TaxOptimizationSection';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
 import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
-import { fetchUnifiedCandles, fetchOlderRealCandles, fetchPublicQuotes, FeedSourceType } from './services/unifiedMarketData';
+import { fetchUnifiedCandles, fetchPublicQuotes, FeedSourceType } from './services/unifiedMarketData';
 import {
   fetchBinance24hTickers,
   connectBinanceStream,
@@ -43,7 +43,21 @@ import {
   SyncResult,
 } from './services/userPersistence';
 import { AuthModal } from './components/AuthModal';
-import { getStoredApiKeys, saveApiKeys } from './utils/apiKeys';
+import { GoogleDriveBackupModal, DriveSyncState } from './components/GoogleDriveBackupModal';
+import {
+  backupToGoogleDrive,
+  clearDriveAccessToken,
+  computeBackupCounts,
+  connectGoogleDrive,
+  deleteDriveBackupFile,
+  DriveAuthError,
+  DriveBackupFileInfo,
+  getDriveBackupInfo,
+  initDriveAuthListener,
+  loadDrivePreferences,
+  restoreFromGoogleDrive,
+  saveDrivePreferences,
+} from './services/googleDriveBackup';
 import { useLanguage } from './context/LanguageContext';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
@@ -165,6 +179,7 @@ export default function App() {
   });
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
 
   // Firebase Auth & Firestore Sync state
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -174,6 +189,30 @@ export default function App() {
   const lastSavedDataRef = useRef<string>('');
   const isCloudDataLoadedRef = useRef<boolean>(false);
   const loadedUidRef = useRef<string | null>(null);
+
+  // Google Drive Automatic & Manual Backup state (in-memory token managed in googleDriveBackup.ts)
+  const initialDrivePrefs = useMemo(() => loadDrivePreferences(), []);
+  const [driveConnected, setDriveConnected] = useState<boolean>(false);
+  const [driveAutoBackup, setDriveAutoBackup] = useState<boolean>(initialDrivePrefs.autoBackupEnabled);
+  const [driveStatus, setDriveStatus] = useState<DriveSyncState>('idle');
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [driveLastBackupAt, setDriveLastBackupAt] = useState<Date | null>(() =>
+    initialDrivePrefs.lastBackupAt ? new Date(initialDrivePrefs.lastBackupAt) : null
+  );
+  const [driveLastBackupEmail, setDriveLastBackupEmail] = useState<string | undefined>(
+    initialDrivePrefs.lastBackupEmail
+  );
+  const [driveFileInfo, setDriveFileInfo] = useState<DriveBackupFileInfo | null>(() =>
+    initialDrivePrefs.lastFileId
+      ? {
+          fileId: initialDrivePrefs.lastFileId,
+          name: 'tradinganalytics-backup.json',
+          modifiedTime: initialDrivePrefs.lastBackupAt,
+        }
+      : null
+  );
+  const lastDriveSerializedRef = useRef<string>('');
+  const driveAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tombstone IDs for cross-device deletion synchronization
   const [deletedJournalIds, setDeletedJournalIds] = useState<string[]>(() => {
@@ -965,6 +1004,194 @@ export default function App() {
         setSyncError(err?.message || 'Erreur de sauvegarde.');
       });
   }, [currentUser?.uid, buildSyncPayload, serializeSyncPayload]);
+
+  // Clear in-memory Google Drive token whenever Firebase Auth signs out
+  useEffect(() => {
+    const unsub = initDriveAuthListener(() => {
+      setDriveConnected(false);
+      setDriveStatus('idle');
+      if (driveAutoSaveTimerRef.current) {
+        clearTimeout(driveAutoSaveTimerRef.current);
+        driveAutoSaveTimerRef.current = null;
+      }
+    });
+    return unsub;
+  }, []);
+
+  const currentBackupCounts = useMemo(
+    () => computeBackupCounts(buildSyncPayload()),
+    [buildSyncPayload]
+  );
+
+  const handleToggleDriveAutoBackup = useCallback((enabled: boolean) => {
+    setDriveAutoBackup(enabled);
+    const prefs = loadDrivePreferences();
+    saveDrivePreferences({ ...prefs, autoBackupEnabled: enabled });
+  }, []);
+
+  const handleConnectDrive = useCallback(async () => {
+    setDriveError(null);
+    try {
+      const { user } = await connectGoogleDrive();
+      setDriveConnected(true);
+      setDriveStatus('idle');
+      setDriveLastBackupEmail(user.email || undefined);
+      const existing = await getDriveBackupInfo();
+      setDriveFileInfo(existing);
+      if (existing?.modifiedTime) {
+        setDriveLastBackupAt(new Date(existing.modifiedTime));
+      }
+      // Establish baseline so connecting immediately backs up only if desired or on next change
+      lastDriveSerializedRef.current = '';
+    } catch (err: any) {
+      const msg =
+        err?.code === 'auth/popup-closed-by-user'
+          ? 'Connexion Google Drive annulée.'
+          : err?.code === 'auth/popup-blocked'
+          ? 'Popup bloqué par le navigateur. Autorisez les popups pour connecter Google Drive.'
+          : err?.message || 'Impossible de connecter Google Drive.';
+      setDriveError(msg);
+      setDriveStatus('error');
+      throw err;
+    }
+  }, []);
+
+  const handleBackupToDriveNow = useCallback(async () => {
+    setDriveError(null);
+    setDriveStatus('saving');
+    try {
+      const payload = buildSyncPayload();
+      const serialized = serializeSyncPayload(payload);
+      const { fileInfo } = await backupToGoogleDrive(
+        payload,
+        driveLastBackupEmail || currentUser?.email
+      );
+      lastDriveSerializedRef.current = serialized;
+      setDriveFileInfo(fileInfo);
+      setDriveLastBackupAt(new Date(fileInfo.modifiedTime || Date.now()));
+      setDriveStatus('saved');
+    } catch (err: any) {
+      if (err instanceof DriveAuthError || err?.status === 401) {
+        setDriveConnected(false);
+        setDriveStatus('expired');
+      } else {
+        setDriveStatus('error');
+      }
+      setDriveError(err?.message || 'Erreur lors de la sauvegarde Google Drive.');
+      throw err;
+    }
+  }, [buildSyncPayload, serializeSyncPayload, driveLastBackupEmail, currentUser?.email]);
+
+  const handleRestoreFromDrive = useCallback(async () => {
+    setDriveError(null);
+    setDriveStatus('restoring');
+    try {
+      const backup = await restoreFromGoogleDrive();
+      applyCloudDataToState(backup.data, false);
+      const restoredSerialized = serializeSyncPayload(buildSyncPayload(backup.data));
+      lastDriveSerializedRef.current = restoredSerialized;
+      forceSyncAllData(backup.data, true);
+      setDriveLastBackupAt(new Date(backup.backedUpAt));
+      setDriveStatus('saved');
+    } catch (err: any) {
+      if (err instanceof DriveAuthError || err?.status === 401) {
+        setDriveConnected(false);
+        setDriveStatus('expired');
+      } else {
+        setDriveStatus('error');
+      }
+      setDriveError(err?.message || 'Erreur lors de la restauration Google Drive.');
+      throw err;
+    }
+  }, [applyCloudDataToState, buildSyncPayload, serializeSyncPayload, forceSyncAllData]);
+
+  const handleDeleteDriveBackup = useCallback(async () => {
+    if (!driveFileInfo?.fileId) return;
+    setDriveError(null);
+    setDriveStatus('saving');
+    try {
+      await deleteDriveBackupFile(driveFileInfo.fileId);
+      setDriveFileInfo(null);
+      setDriveLastBackupAt(null);
+      lastDriveSerializedRef.current = '';
+      setDriveStatus('idle');
+    } catch (err: any) {
+      if (err instanceof DriveAuthError || err?.status === 401) {
+        setDriveConnected(false);
+        setDriveStatus('expired');
+      } else {
+        setDriveStatus('error');
+      }
+      setDriveError(err?.message || 'Erreur lors de la suppression sur Google Drive.');
+      throw err;
+    }
+  }, [driveFileInfo?.fileId]);
+
+  const handleDisconnectDrive = useCallback(() => {
+    if (driveAutoSaveTimerRef.current) {
+      clearTimeout(driveAutoSaveTimerRef.current);
+      driveAutoSaveTimerRef.current = null;
+    }
+    clearDriveAccessToken();
+    setDriveConnected(false);
+    setDriveStatus('idle');
+    setDriveError(null);
+  }, []);
+
+  // Automatic debounced Google Drive backup on every add, edit, delete, photo, preference, selection, favorite
+  useEffect(() => {
+    if (!driveConnected || !driveAutoBackup) return;
+    const payload = buildSyncPayload();
+    const serialized = serializeSyncPayload(payload);
+
+    if (!lastDriveSerializedRef.current) {
+      // Skip initial auto-upload right after reconnect until user changes data or triggers first backup
+      lastDriveSerializedRef.current = serialized;
+      return;
+    }
+
+    if (serialized === lastDriveSerializedRef.current) return;
+
+    if (driveAutoSaveTimerRef.current) {
+      clearTimeout(driveAutoSaveTimerRef.current);
+    }
+
+    driveAutoSaveTimerRef.current = setTimeout(async () => {
+      try {
+        setDriveStatus('saving');
+        const { fileInfo } = await backupToGoogleDrive(
+          payload,
+          driveLastBackupEmail || currentUser?.email
+        );
+        lastDriveSerializedRef.current = serialized;
+        setDriveFileInfo(fileInfo);
+        setDriveLastBackupAt(new Date(fileInfo.modifiedTime || Date.now()));
+        setDriveError(null);
+        setDriveStatus('saved');
+      } catch (err: any) {
+        if (err instanceof DriveAuthError || err?.status === 401) {
+          setDriveConnected(false);
+          setDriveStatus('expired');
+        } else {
+          setDriveStatus('error');
+        }
+        setDriveError(err?.message || 'Sauvegarde automatique Google Drive différée.');
+      }
+    }, 4000);
+
+    return () => {
+      if (driveAutoSaveTimerRef.current) {
+        clearTimeout(driveAutoSaveTimerRef.current);
+      }
+    };
+  }, [
+    driveConnected,
+    driveAutoBackup,
+    buildSyncPayload,
+    serializeSyncPayload,
+    driveLastBackupEmail,
+    currentUser?.email,
+  ]);
   useEffect(() => {
     try {
       if (activeAsset?.symbol) {
@@ -1298,19 +1525,6 @@ export default function App() {
     };
   }, [activeAsset.symbol, timeframe, feedSource]);
 
-  const handleLoadMoreHistory = async () => {
-    if (candles.length === 0) return;
-    const oldest = candles[0];
-    const older = await fetchOlderRealCandles(activeAsset.symbol, timeframe, oldest.time);
-    if (older.length > 0) {
-      setCandles((prevCandles) => {
-        const existingTimes = new Set(prevCandles.map((c) => c.time));
-        const uniqueOlder = older.filter((c) => !existingTimes.has(c.time));
-        return [...uniqueOlder, ...prevCandles];
-      });
-    }
-  };
-
   // Real-time Live Stream Engine (WebSocket for Binance-supported Crypto/Gold + Real-Time Market Poll for Stocks/Forex/Indices)
   useEffect(() => {
     const isBinanceStreamable = Boolean(toBinancePair(activeAsset.symbol, activeAsset.category));
@@ -1514,6 +1728,10 @@ export default function App() {
         onRemoveShortcutSymbol={handleRemoveShortcutSymbol}
         onRefreshAll={handleRefreshAll}
         isRefreshingAll={isRefreshingAll}
+        onOpenDriveBackup={() => setIsDriveModalOpen(true)}
+        driveConnected={driveConnected}
+        driveStatus={driveStatus}
+        driveLastBackupAt={driveLastBackupAt}
       />
 
       {/* Main Container */}
@@ -1651,6 +1869,29 @@ export default function App() {
           await handleManualUserSync();
         }}
         onBeforeSignOut={flushCurrentUserData}
+        onOpenDriveBackup={() => setIsDriveModalOpen(true)}
+        driveConnected={driveConnected}
+        driveLastBackupAt={driveLastBackupAt}
+      />
+
+      {/* Google Drive Auto-Backup & Restore Modal */}
+      <GoogleDriveBackupModal
+        isOpen={isDriveModalOpen}
+        onClose={() => setIsDriveModalOpen(false)}
+        isConnected={driveConnected}
+        autoBackupEnabled={driveAutoBackup}
+        onToggleAutoBackup={handleToggleDriveAutoBackup}
+        driveStatus={driveStatus}
+        driveError={driveError}
+        lastBackupAt={driveLastBackupAt}
+        lastBackupEmail={driveLastBackupEmail}
+        fileInfo={driveFileInfo}
+        currentCounts={currentBackupCounts}
+        onConnect={handleConnectDrive}
+        onBackupNow={handleBackupToDriveNow}
+        onRestoreNow={handleRestoreFromDrive}
+        onDeleteBackup={handleDeleteDriveBackup}
+        onDisconnect={handleDisconnectDrive}
       />
       <OfflineIndicator />
     </div>

@@ -31,9 +31,17 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || undefined);
+export const db = getFirestore(
+  app,
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || undefined
+);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+export const driveGoogleProvider = new GoogleAuthProvider();
+DRIVE_SCOPES.forEach((scope) => driveGoogleProvider.addScope(scope));
+driveGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Standardized Operation Types & Error Handling for Database Diagnostics
 export enum OperationType {

@@ -1,5 +1,4 @@
 import { Candle, Timeframe } from '../types';
-import { getApiKey, isPublicFreeMarker, markKeyRateLimited } from '../utils/apiKeys';
 import { getApiUrl } from '../utils/apiConfig';
 import { fetchBinanceCandles, toBinancePair } from './realtimeMarket';
 import { fetchYahooFinanceCandles } from './yahooFinance';
@@ -106,66 +105,6 @@ async function fetchKrakenPublicCandles(
   }
 }
 
-/**
- * Fetch candles from Twelve Data (supports official public 'demo' key by default)
- */
-async function fetchTwelveDataCandles(symbol: string, timeframe: Timeframe): Promise<Candle[] | null> {
-  const key = getApiKey('twelveDataKey') || 'demo';
-  if (!key || isPublicFreeMarker(key)) return null;
-
-  try {
-    let interval = '15min';
-    if (timeframe === '1m') interval = '1min';
-    if (timeframe === '5m') interval = '5min';
-    if (timeframe === '15m') interval = '15min';
-    if (timeframe === '1h') interval = '1h';
-    if (timeframe === '4h') interval = '4h';
-    if (timeframe === '1D') interval = '1day';
-
-    const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(symbol)}&interval=${interval}&outputsize=300&apikey=${key}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      if (res.status === 429 && key !== 'demo') markKeyRateLimited('twelveDataKey', key);
-      return null;
-    }
-
-    const data = await res.json();
-    if (data.status === 'error' || !data.values || data.values.length === 0) {
-      if ((data.code === 429 || (data.message && data.message.includes('API limit'))) && key !== 'demo') {
-        markKeyRateLimited('twelveDataKey', key);
-      }
-      return null;
-    }
-
-    const candles: Candle[] = [];
-    const values = [...data.values].reverse();
-
-    for (const v of values) {
-      const dt = new Date(v.datetime);
-      const time = Math.floor(dt.getTime() / 1000);
-      const dayMonth = dt.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-      const clock = dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-      const timeStr = timeframe === '1D'
-        ? dt.toLocaleDateString('fr-FR', { month: 'short', day: 'numeric', year: 'numeric' })
-        : `${dayMonth} ${clock}`;
-
-      candles.push({
-        time,
-        timeStr,
-        open: parseFloat(v.open),
-        high: parseFloat(v.high),
-        low: parseFloat(v.low),
-        close: parseFloat(v.close),
-        volume: parseInt(v.volume || '0', 10),
-      });
-    }
-
-    return candles.length > 0 ? candles : null;
-  } catch {
-    return null;
-  }
-}
-
 export type FeedSourceType = 'tradingview' | 'binance' | 'multiexchange';
 
 /**
@@ -213,51 +152,11 @@ export async function fetchUnifiedCandles(
     };
   }
 
-  // 4. Try TwelveData public 'demo' API
-  const twelveCandles = await fetchTwelveDataCandles(symbol, timeframe);
-  if (twelveCandles && twelveCandles.length > 0) {
-    return {
-      candles: twelveCandles,
-      provider: 'TwelveData Public Stream (Demo)',
-      isFailover: false,
-    };
-  }
-
   return {
     candles: [],
     provider: 'Flux temps réel indisponible',
     isFailover: true,
   };
-}
-
-/**
- * Fetch authentic older historical candles prior to beforeUnixSec (no synthetic history)
- */
-export async function fetchOlderRealCandles(
-  symbol: string,
-  timeframe: Timeframe,
-  beforeUnixSec: number
-): Promise<Candle[]> {
-  if (!beforeUnixSec || !Number.isFinite(beforeUnixSec)) return [];
-
-  if (toBinancePair(symbol)) {
-    const olderBinance = await fetchBinanceCandles(symbol, timeframe, 500, beforeUnixSec);
-    if (olderBinance && olderBinance.length > 0) {
-      return olderBinance;
-    }
-  }
-
-  const olderYahoo = await fetchYahooFinanceCandles(symbol, timeframe, beforeUnixSec);
-  if (olderYahoo && olderYahoo.length > 0) {
-    return olderYahoo;
-  }
-
-  const olderKraken = await fetchKrakenPublicCandles(symbol, timeframe, beforeUnixSec);
-  if (olderKraken && olderKraken.length > 0) {
-    return olderKraken;
-  }
-
-  return [];
 }
 
 /**

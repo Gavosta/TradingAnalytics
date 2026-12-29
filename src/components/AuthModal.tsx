@@ -31,6 +31,7 @@ import {
   HelpCircle,
   Send,
   RefreshCw,
+  HardDrive,
 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -42,6 +43,9 @@ interface AuthModalProps {
   syncError?: string | null;
   onSyncNow?: () => Promise<void>;
   onBeforeSignOut?: () => Promise<void>;
+  onOpenDriveBackup?: () => void;
+  driveConnected?: boolean;
+  driveLastBackupAt?: Date | null;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -53,6 +57,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   syncError = null,
   onSyncNow,
   onBeforeSignOut,
+  onOpenDriveBackup,
+  driveConnected = false,
+  driveLastBackupAt,
 }) => {
   const { language } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
@@ -453,6 +460,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 >
                   <RefreshCw className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
                   <span>Forcer la synchronisation complète maintenant</span>
+                </button>
+              )}
+
+              {onOpenDriveBackup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenDriveBackup();
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center justify-between gap-2 transition-all"
+                >
+                  <span className="flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Sauvegarde Google Drive (Auto & Manuelle)</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {driveConnected
+                      ? driveLastBackupAt
+                        ? driveLastBackupAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+                        : 'Actif'
+                      : 'Configurer'}
+                  </span>
                 </button>
               )}
 

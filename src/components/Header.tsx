@@ -6,6 +6,7 @@ import {
   Calendar,
   Newspaper,
   Cloud,
+  HardDrive,
   User,
   RefreshCw,
   LayoutDashboard,
@@ -45,6 +46,10 @@ interface HeaderProps {
   onDeleteAsset?: (symbol: string) => void;
   onRefreshAll?: () => void;
   isRefreshingAll?: boolean;
+  onOpenDriveBackup?: () => void;
+  driveConnected?: boolean;
+  driveStatus?: 'idle' | 'saving' | 'saved' | 'restoring' | 'error' | 'expired';
+  driveLastBackupAt?: Date | null;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -75,6 +80,10 @@ export const Header: React.FC<HeaderProps> = ({
   onDeleteAsset,
   onRefreshAll,
   isRefreshingAll = false,
+  onOpenDriveBackup,
+  driveConnected = false,
+  driveStatus = 'idle',
+  driveLastBackupAt,
 }) => {
   const { language, setLanguage, t } = useLanguage();
 
@@ -156,6 +165,66 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* In-App PWA Install Button (auto-hides when installed or inside native app) */}
             <PWAInstallButton />
+
+            {/* Google Drive Save / Auto-Backup Button */}
+            {onOpenDriveBackup && (
+              <button
+                type="button"
+                onClick={onOpenDriveBackup}
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-bold transition-all shadow-sm min-h-[36px] ${
+                  driveConnected
+                    ? driveStatus === 'error'
+                      ? 'bg-rose-500/15 text-rose-200 border-rose-500/40 hover:bg-rose-500/25'
+                      : 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40 hover:bg-emerald-500/25'
+                    : driveStatus === 'expired'
+                    ? 'bg-amber-500/15 text-amber-200 border-amber-500/40 hover:bg-amber-500/25'
+                    : 'bg-slate-900 text-slate-200 border-slate-700 hover:border-emerald-500/50 hover:text-emerald-200'
+                }`}
+                title={
+                  driveConnected
+                    ? language === 'fr'
+                      ? `Sauvegarde Google Drive active${
+                          driveLastBackupAt ? ` (${driveLastBackupAt.toLocaleTimeString('fr-FR')})` : ''
+                        }`
+                      : `Google Drive backup active${
+                          driveLastBackupAt ? ` (${driveLastBackupAt.toLocaleTimeString('en-US')})` : ''
+                        }`
+                    : language === 'fr'
+                    ? 'Sauvegarder sur Google Drive (sauvegarde automatique et manuelle)'
+                    : 'Back up to Google Drive (auto & manual backup)'
+                }
+              >
+                {driveStatus === 'saving' || driveStatus === 'restoring' ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-300 animate-spin shrink-0" />
+                ) : (
+                  <div className="relative shrink-0 flex items-center">
+                    <HardDrive
+                      className={`w-3.5 h-3.5 ${
+                        driveConnected
+                          ? driveStatus === 'error'
+                            ? 'text-rose-400'
+                            : 'text-emerald-400'
+                          : driveStatus === 'expired'
+                          ? 'text-amber-400'
+                          : 'text-slate-300'
+                      }`}
+                    />
+                    {driveConnected && driveStatus !== 'error' && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5" />
+                    )}
+                  </div>
+                )}
+                <span className="hidden sm:inline">
+                  {driveStatus === 'saving'
+                    ? language === 'fr'
+                      ? 'Sauvegarde...'
+                      : 'Saving...'
+                    : language === 'fr'
+                    ? 'Sauvegarder'
+                    : 'Backup'}
+                </span>
+              </button>
+            )}
 
             {/* User Account / Auto-Synced Firebase Firestore Button */}
             {onOpenAuthModal && (

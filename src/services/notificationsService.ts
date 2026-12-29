@@ -13,26 +13,39 @@ export interface NotificationPrefs {
 const PREFS_KEY = 'trading_app_notif_prefs_v1';
 const NOTIFIED_NEWS_KEY = 'trading_app_notified_news_v2';
 const LEGACY_NOTIFIED_NEWS_KEY = 'trading_app_notified_news_ids_v1';
+const NOTIFIED_NEWS_TOKENS_KEY = 'trading_app_notified_news_tokens_v1';
 const CHANNEL_MACRO_ID = 'macro_alerts';
 const CHANNEL_NEWS_ID = 'news_alerts';
 
+// Distinct Android notification groups / iOS threads so Calendar & Favorite News never mix in the shade
+const GROUP_MACRO = 'trading_macro_alerts';
+const GROUP_NEWS = 'trading_news_alerts';
+const GROUP_SYSTEM = 'trading_system_alerts';
+
 const MACRO_ID_BASE = 10000;
-const MACRO_ID_MAX = 10060;
+const MACRO_ID_MAX = 10200;
+const MACRO_SUMMARY_ID = 10999;
 const NEWS_ID_BASE = 20000;
 const NEWS_ID_SPAN = 4999;
+const NEWS_SUMMARY_ID = 29999;
 const TEST_ID = 99999;
 
 const SEEN_TTL_MS = 7 * 24 * 3600_000; // Remember seen articles for 7 days
 const SEEN_MAX_ENTRIES = 1200;
+const TOKENS_TTL_MS = 48 * 3600_000; // Remember headline token signatures for 48h across restarts
+const TOKENS_MAX_ENTRIES = 250;
 const NEWS_MAX_AGE_FOR_ALERT_MS = 6 * 3600_000; // Never fire live alerts for articles older than 6h
 
 let channelsReady = false;
+let groupListenerAttached = false;
+let lastNotificationLanguage: 'fr' | 'en' = 'fr';
 let isSyncingNews = false;
 let lastMacroScheduleSignature = '';
 let macroSyncInFlight: Promise<number> | null = null;
 const memorySeenNewsMap = new Map<string, number>();
 let memorySeenLoaded = false;
 const memoryRecentSentTokens: Array<{ tokens: Set<string>; sentAt: number }> = [];
+let memoryTokensLoaded = false;
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   enabled: false,
@@ -115,11 +128,56 @@ function tokenizeTitle(rawTitle: string): Set<string> {
   return new Set(tokens);
 }
 
+function loadRecentSentTokens(now: number): void {
+  if (memoryTokensLoaded) return;
+  memoryTokensLoaded = true;
+  try {
+    const raw = localStorage.getItem(NOTIFIED_NEWS_TOKENS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    for (const entry of parsed) {
+      const sentAt = Number(entry?.sentAt);
+      const toks = Array.isArray(entry?.tokens) ? entry.tokens : [];
+      if (Number.isFinite(sentAt) && now - sentAt <= TOKENS_TTL_MS && toks.length >= 4) {
+        memoryRecentSentTokens.push({ tokens: new Set<string>(toks), sentAt });
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function saveRecentSentTokens(now: number): void {
+  const valid = memoryRecentSentTokens
+    .filter((entry) => now - entry.sentAt <= TOKENS_TTL_MS && entry.tokens.size >= 4)
+    .sort((a, b) => b.sentAt - a.sentAt)
+    .slice(0, TOKENS_MAX_ENTRIES);
+
+  memoryRecentSentTokens.length = 0;
+  memoryRecentSentTokens.push(...valid);
+
+  try {
+    localStorage.setItem(
+      NOTIFIED_NEWS_TOKENS_KEY,
+      JSON.stringify(
+        valid.map((entry) => ({
+          tokens: Array.from(entry.tokens),
+          sentAt: entry.sentAt,
+        }))
+      )
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function isNearDuplicateTokens(candidate: Set<string>, now: number): boolean {
   if (candidate.size < 4) return false;
+  loadRecentSentTokens(now);
   for (let i = memoryRecentSentTokens.length - 1; i >= 0; i--) {
     const entry = memoryRecentSentTokens[i];
-    if (now - entry.sentAt > 48 * 3600_000) {
+    if (now - entry.sentAt > TOKENS_TTL_MS) {
       memoryRecentSentTokens.splice(i, 1);
       continue;
     }
@@ -206,27 +264,89 @@ function saveSeenNewsMap(map: Map<string, number>): void {
 }
 
 export async function ensureNotificationChannels(): Promise<void> {
-  if (!Capacitor.isNativePlatform() || channelsReady) return;
+  if (!Capacitor.isNativePlatform()) return;
+  if (!channelsReady) {
+    try {
+      await LocalNotifications.createChannel({
+        id: CHANNEL_MACRO_ID,
+        name: 'Calendrier économique (Macro)',
+        description: 'Alertes groupées avant les annonces économiques selon les impacts et devises choisis.',
+        importance: 5,
+        visibility: 1,
+        vibration: true,
+      });
+      await LocalNotifications.createChannel({
+        id: CHANNEL_NEWS_ID,
+        name: 'Actualités Favoris',
+        description: 'Alertes en direct pour les actualités liées à vos actifs favoris.',
+        importance: 4,
+        visibility: 1,
+        vibration: true,
+      });
+      channelsReady = true;
+    } catch (err) {
+      console.warn('Notification channels setup notice:', err);
+    }
+  }
+  if (!groupListenerAttached) {
+    groupListenerAttached = true;
+    try {
+      await LocalNotifications.addListener('localNotificationReceived', (notif) => {
+        if (notif.id === MACRO_SUMMARY_ID || notif.id === NEWS_SUMMARY_ID) return;
+        const type = notif.extra?.type;
+        if (type === 'macro') {
+          postGroupSummary('macro', lastNotificationLanguage).catch(() => {});
+        } else if (type === 'news') {
+          postGroupSummary('news', lastNotificationLanguage).catch(() => {});
+        }
+      });
+    } catch {
+      groupListenerAttached = false;
+    }
+  }
+}
+
+async function postGroupSummary(kind: 'macro' | 'news', language: 'fr' | 'en' = 'fr'): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  const isFr = language === 'fr';
   try {
-    await LocalNotifications.createChannel({
-      id: CHANNEL_MACRO_ID,
-      name: 'Annonces Macro',
-      description: 'Alertes avant les annonces économiques selon les impacts et devises choisis.',
-      importance: 5,
-      visibility: 1,
-      vibration: true,
+    const isMacro = kind === 'macro';
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: isMacro ? MACRO_SUMMARY_ID : NEWS_SUMMARY_ID,
+          title: isMacro
+            ? isFr
+              ? '📅 Calendrier économique'
+              : '📅 Economic Calendar'
+            : isFr
+            ? '📰 Actualités favoris'
+            : '📰 Favorite News',
+          body: isMacro
+            ? isFr
+              ? 'Annonces macroéconomiques sélectionnées'
+              : 'Selected macroeconomic releases'
+            : isFr
+            ? 'Actualités récentes liées à vos favoris'
+            : 'Latest news matching your favorites',
+          summaryText: isMacro
+            ? isFr
+              ? 'Calendrier'
+              : 'Calendar'
+            : isFr
+            ? 'Actualités'
+            : 'News',
+          channelId: isMacro ? CHANNEL_MACRO_ID : CHANNEL_NEWS_ID,
+          group: isMacro ? GROUP_MACRO : GROUP_NEWS,
+          groupSummary: true,
+          autoCancel: true,
+          schedule: { at: new Date(Date.now() + 300) },
+          extra: { type: isMacro ? 'macro_summary' : 'news_summary' },
+        },
+      ],
     });
-    await LocalNotifications.createChannel({
-      id: CHANNEL_NEWS_ID,
-      name: 'Actualités Favoris',
-      description: 'Alertes en direct pour les actualités liées à vos actifs favoris.',
-      importance: 4,
-      visibility: 1,
-      vibration: true,
-    });
-    channelsReady = true;
-  } catch (err) {
-    console.warn('Notification channels setup notice:', err);
+  } catch {
+    // ignore summary schedule errors
   }
 }
 
@@ -288,6 +408,7 @@ export async function cancelAllMacroNotifications(): Promise<void> {
     const ids = Array.from({ length: MACRO_ID_MAX - MACRO_ID_BASE }, (_, i) => ({
       id: MACRO_ID_BASE + i,
     }));
+    ids.push({ id: MACRO_SUMMARY_ID });
     await LocalNotifications.cancel({ notifications: ids });
   } catch {
     // ignore
@@ -295,8 +416,78 @@ export async function cancelAllMacroNotifications(): Promise<void> {
 }
 
 /**
+ * Cancels only PENDING (future) macro reminders so already-delivered unread alerts
+ * remain cleanly visible in the notification shade until dismissed by the user.
+ */
+async function cancelPendingMacroNotifications(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const pending = await LocalNotifications.getPending();
+    const toCancel = pending.notifications
+      .filter((n) => (n.id >= MACRO_ID_BASE && n.id < MACRO_ID_MAX) || n.id === MACRO_SUMMARY_ID)
+      .map((n) => ({ id: n.id }));
+    if (toCancel.length > 0) {
+      await LocalNotifications.cancel({ notifications: toCancel });
+    }
+  } catch {
+    // ignore
+  }
+}
+
+const IMPACT_RANK: Record<'FORT' | 'MOYEN' | 'FAIBLE', number> = {
+  FORT: 3,
+  MOYEN: 2,
+  FAIBLE: 1,
+};
+
+function findCommonTitlePrefix(titles: string[]): string {
+  if (titles.length < 2) return '';
+  const splitWords = titles.map((t) => t.trim().split(/\s+/));
+  const minWords = Math.min(...splitWords.map((w) => w.length));
+  const common: string[] = [];
+  for (let i = 0; i < minWords; i++) {
+    const candidate = splitWords[0][i];
+    const norm = candidate.toLowerCase().replace(/[^a-z0-9&/'-]/g, '');
+    if (
+      norm &&
+      splitWords.every((words) => words[i].toLowerCase().replace(/[^a-z0-9&/'-]/g, '') === norm)
+    ) {
+      common.push(candidate);
+    } else {
+      break;
+    }
+  }
+  const joined = common.join(' ').replace(/[-:,;/–—]+$/g, '').trim();
+  if (common.length >= 2) return joined;
+  if (common.length === 1 && joined.length >= 6) return joined;
+  return '';
+}
+
+function formatMacroValues(evt: MacroEvent, isFr: boolean): string {
+  const details: string[] = [];
+  if (evt.forecast && evt.forecast !== '-' && evt.forecast !== 'N/D') {
+    details.push(`${isFr ? 'Prév' : 'Fcst'}: ${evt.forecast}`);
+  }
+  if (evt.previous && evt.previous !== '-' && evt.previous !== 'N/D') {
+    details.push(`${isFr ? 'Préc' : 'Prev'}: ${evt.previous}`);
+  }
+  return details.join(' · ');
+}
+
+function stripPrefix(title: string, prefix: string): string {
+  if (!prefix) return title;
+  const lowerTitle = title.toLowerCase();
+  const lowerPrefix = prefix.toLowerCase();
+  if (!lowerTitle.startsWith(lowerPrefix)) return title;
+  const rest = title.slice(prefix.length).replace(/^[\s\-:,;/–—]+/, '').trim();
+  return rest || title;
+}
+
+/**
  * Schedules local Android notifications for upcoming macro events matching the user's
- * selected impacts and currencies. Returns the number of scheduled upcoming alerts.
+ * selected impacts and currencies. Events sharing the exact same currency & release minute
+ * (e.g. "7-Year Note Auction" sub-metrics or "S&P/Case-Shiller YoY/MoM") are consolidated
+ * into a single clean alert to prevent duplicate notification spam.
  */
 export async function syncMacroNotifications(
   events: MacroEvent[],
@@ -308,24 +499,36 @@ export async function syncMacroNotifications(
   if (macroSyncInFlight) {
     return macroSyncInFlight;
   }
+  lastNotificationLanguage = language;
 
   const run = async (): Promise<number> => {
     if (!prefs.enabled || !prefs.macroEnabled || selectedImpacts.length === 0) {
       if (lastMacroScheduleSignature !== 'empty') {
-        await cancelAllMacroNotifications();
+        await cancelPendingMacroNotifications();
         lastMacroScheduleSignature = 'empty';
       }
       return 0;
     }
 
     const now = Date.now();
+    const isFr = language === 'fr';
     const horizonMs = 14 * 24 * 3600_000;
     const leadMs = prefs.macroLeadMinutes * 60_000;
     const allowAllCurrencies =
       selectedCurrencies.length === 0 || selectedCurrencies.includes('ALL');
 
-    // Deduplicate events by currency + normalized title + rounded minute timestamp
-    const deduped = new Map<string, { evt: MacroEvent; triggerAt: number }>();
+    // Step 1: Group matching events by (currency, rounded release minute) and deduplicate identical titles
+    interface MacroBatch {
+      batchKey: string;
+      currency: string;
+      roundedMinute: number;
+      triggerAt: number;
+      timeLabel: string;
+      events: MacroEvent[];
+      seenTitles: Set<string>;
+    }
+    const batches = new Map<string, MacroBatch>();
+
     for (const evt of events) {
       if (!selectedImpacts.includes(evt.impact)) continue;
       if (!allowAllCurrencies && !selectedCurrencies.includes(evt.currency)) continue;
@@ -333,74 +536,178 @@ export async function syncMacroNotifications(
       if (!ts) continue;
       const triggerAt = ts - leadMs;
       if (triggerAt <= now + 15_000 || triggerAt > now + horizonMs) continue;
+
       const roundedMinute = Math.round(ts / 60_000);
-      const evtKey = `${evt.currency}|${canonicalTitleKey(evt.event)}|${roundedMinute}`;
-      if (!deduped.has(evtKey)) {
-        deduped.set(evtKey, { evt, triggerAt });
+      const batchKey = `${evt.currency}|${roundedMinute}`;
+      const titleKey = canonicalTitleKey(evt.event);
+      if (!titleKey) continue;
+
+      let batch = batches.get(batchKey);
+      if (!batch) {
+        batch = {
+          batchKey,
+          currency: evt.currency,
+          roundedMinute,
+          triggerAt,
+          timeLabel: evt.time,
+          events: [],
+          seenTitles: new Set<string>(),
+        };
+        batches.set(batchKey, batch);
+      }
+
+      if (!batch.seenTitles.has(titleKey)) {
+        batch.seenTitles.add(titleKey);
+        batch.events.push(evt);
       }
     }
 
-    const matching = Array.from(deduped.values())
+    const maxSlots = MACRO_ID_MAX - MACRO_ID_BASE;
+    const sortedBatches = Array.from(batches.values())
       .sort((a, b) => a.triggerAt - b.triggerAt)
-      .slice(0, MACRO_ID_MAX - MACRO_ID_BASE);
+      .slice(0, maxSlots);
 
     if (!Capacitor.isNativePlatform()) {
-      return matching.length;
+      return sortedBatches.length;
     }
 
-    const signature = matching
-      .map(({ evt, triggerAt }) => `${evt.currency}|${canonicalTitleKey(evt.event)}|${Math.round(triggerAt / 60_000)}|${prefs.macroLeadMinutes}|${language}`)
+    const signature = sortedBatches
+      .map(
+        (b) =>
+          `${b.batchKey}|${b.events.map((e) => canonicalTitleKey(e.event)).sort().join(',')}|${prefs.macroLeadMinutes}|${language}`
+      )
       .join('||');
 
     // Avoid cancelling and re-scheduling identical reminders on every background refresh
     if (signature === lastMacroScheduleSignature) {
-      return matching.length;
+      return sortedBatches.length;
     }
 
     try {
       await ensureNotificationChannels();
-      await cancelAllMacroNotifications();
+      await cancelPendingMacroNotifications();
 
-      if (matching.length === 0) {
+      if (sortedBatches.length === 0) {
         lastMacroScheduleSignature = signature;
         return 0;
       }
 
-      const notifications: ScheduleOptions['notifications'] = matching.map(({ evt, triggerAt }, idx) => {
+      const usedIds = new Set<number>();
+      const allocateMacroId = (key: string): number => {
+        let slot = hashString(key) % maxSlots;
+        while (usedIds.has(MACRO_ID_BASE + slot)) {
+          slot = (slot + 1) % maxSlots;
+        }
+        const id = MACRO_ID_BASE + slot;
+        usedIds.add(id);
+        return id;
+      };
+
+      const summaryLabel = isFr ? 'Calendrier économique' : 'Economic Calendar';
+
+      const notifications: ScheduleOptions['notifications'] = sortedBatches.map((batch) => {
+        // Order events inside the batch by highest impact first
+        const ordered = [...batch.events].sort(
+          (a, b) => (IMPACT_RANK[b.impact] || 0) - (IMPACT_RANK[a.impact] || 0)
+        );
+        const topImpact = ordered[0].impact;
         const impactBadge =
-          evt.impact === 'FORT' ? '🔴' : evt.impact === 'MOYEN' ? '🟠' : '🟡';
-        const title =
-          language === 'fr'
+          topImpact === 'FORT' ? '🔴' : topImpact === 'MOYEN' ? '🟠' : '🟡';
+        const id = allocateMacroId(batch.batchKey);
+
+        if (ordered.length === 1) {
+          const evt = ordered[0];
+          const title = isFr
             ? `${impactBadge} ${evt.currency} · ${evt.event} (${prefs.macroLeadMinutes} min)`
             : `${impactBadge} ${evt.currency} · ${evt.event} (in ${prefs.macroLeadMinutes}m)`;
+          const vals = formatMacroValues(evt, isFr);
+          const body = vals
+            ? `${vals} (${evt.time} UTC)`
+            : isFr
+            ? `Calendrier · Annonce ${evt.impact} prévue à ${evt.time} UTC.`
+            : `Calendar · ${evt.impact} impact release at ${evt.time} UTC.`;
 
-        const details: string[] = [];
-        if (evt.forecast && evt.forecast !== '-' && evt.forecast !== 'N/D') {
-          details.push(`${language === 'fr' ? 'Prév' : 'Fcst'}: ${evt.forecast}`);
+          return {
+            id,
+            title,
+            body,
+            largeBody: body,
+            summaryText: summaryLabel,
+            channelId: CHANNEL_MACRO_ID,
+            group: GROUP_MACRO,
+            threadIdentifier: GROUP_MACRO,
+            autoCancel: true,
+            schedule: { at: new Date(batch.triggerAt), allowWhileIdle: true },
+            extra: { type: 'macro', eventId: evt.id, batchKey: batch.batchKey },
+          };
         }
-        if (evt.previous && evt.previous !== '-' && evt.previous !== 'N/D') {
-          details.push(`${language === 'fr' ? 'Préc' : 'Prev'}: ${evt.previous}`);
-        }
-        const body =
-          details.length > 0
-            ? `${details.join(' · ')} (${evt.time} UTC)`
-            : language === 'fr'
-            ? `Annonce ${evt.impact} prévue à ${evt.time} UTC.`
-            : `${evt.impact} impact release at ${evt.time} UTC.`;
+
+        // Consolidated notification for 2+ simultaneous releases on the same currency
+        const commonPrefix = findCommonTitlePrefix(ordered.map((e) => e.event));
+        const countLabel = isFr ? `${ordered.length} annonces` : `${ordered.length} releases`;
+        const title = commonPrefix
+          ? isFr
+            ? `${impactBadge} ${batch.currency} · ${commonPrefix} (${countLabel} · ${prefs.macroLeadMinutes} min)`
+            : `${impactBadge} ${batch.currency} · ${commonPrefix} (${countLabel} · ${prefs.macroLeadMinutes}m)`
+          : isFr
+          ? `${impactBadge} ${batch.currency} · ${countLabel} macro (${prefs.macroLeadMinutes} min)`
+          : `${impactBadge} ${batch.currency} · ${countLabel} (${prefs.macroLeadMinutes}m)`;
+
+        const compactNames = ordered.map((e) => stripPrefix(e.event, commonPrefix));
+        const body = `${compactNames.slice(0, 3).join(' · ')}${compactNames.length > 3 ? ` (+${compactNames.length - 3})` : ''} (${batch.timeLabel} UTC)`;
+
+        const detailLines = ordered.map((e) => {
+          const shortName = stripPrefix(e.event, commonPrefix);
+          const vals = formatMacroValues(e, isFr);
+          return vals ? `• ${shortName} (${vals})` : `• ${shortName}`;
+        });
+
+        const inboxList =
+          detailLines.length <= 5
+            ? detailLines
+            : [
+                ...detailLines.slice(0, 4),
+                isFr
+                  ? `+ ${detailLines.length - 4} autre(s) annonce(s) à ${batch.timeLabel} UTC`
+                  : `+ ${detailLines.length - 4} more release(s) at ${batch.timeLabel} UTC`,
+              ];
 
         return {
-          id: MACRO_ID_BASE + idx,
+          id,
           title,
           body,
+          largeBody: detailLines.join('\n'),
+          inboxList,
+          summaryText: summaryLabel,
           channelId: CHANNEL_MACRO_ID,
-          schedule: { at: new Date(triggerAt), allowWhileIdle: true },
-          extra: { type: 'macro', eventId: evt.id },
+          group: GROUP_MACRO,
+          threadIdentifier: GROUP_MACRO,
+          autoCancel: true,
+          schedule: { at: new Date(batch.triggerAt), allowWhileIdle: true },
+          extra: { type: 'macro', eventId: ordered[0].id, batchKey: batch.batchKey },
         };
+      });
+
+      // Schedule group summary at the earliest upcoming alert so Android One UI keeps Calendar alerts in their own separate bundle
+      const firstBatch = sortedBatches[0];
+      notifications.push({
+        id: MACRO_SUMMARY_ID,
+        title: isFr ? '📅 Calendrier économique' : '📅 Economic Calendar',
+        body: isFr
+          ? 'Annonces macroéconomiques sélectionnées'
+          : 'Selected macroeconomic releases',
+        summaryText: isFr ? 'Calendrier' : 'Calendar',
+        channelId: CHANNEL_MACRO_ID,
+        group: GROUP_MACRO,
+        groupSummary: true,
+        autoCancel: true,
+        schedule: { at: new Date(firstBatch.triggerAt), allowWhileIdle: true },
+        extra: { type: 'macro_summary' },
       });
 
       await LocalNotifications.schedule({ notifications });
       lastMacroScheduleSignature = signature;
-      return matching.length;
+      return sortedBatches.length;
     } catch (err) {
       console.warn('Macro notifications sync error:', err);
       return 0;
@@ -515,10 +822,12 @@ export async function notifyFavoriteNews(
   language: 'fr' | 'en' = 'fr'
 ): Promise<number> {
   if (!newsItems.length || isSyncingNews) return 0;
+  lastNotificationLanguage = language;
 
   isSyncingNews = true;
   try {
     const now = Date.now();
+    loadRecentSentTokens(now);
     const { map: seen, isFirstRun } = loadSeenNewsMap();
 
     // First run: seed existing canonical keys silently so user is never flooded with old news
@@ -532,6 +841,7 @@ export async function notifyFavoriteNews(
         }
       }
       saveSeenNewsMap(seen);
+      saveRecentSentTokens(now);
       return 0;
     }
 
@@ -563,21 +873,26 @@ export async function notifyFavoriteNews(
       const pubMs = Date.parse(item.time_published || '');
       if (Number.isFinite(pubMs) && now - pubMs > NEWS_MAX_AGE_FOR_ALERT_MS) continue;
 
-      // Skip near-duplicate syndicated headlines (e.g. Zonebourse vs Zonebourse Suisse)
+      // Skip near-duplicate syndicated headlines (persisted across app restarts)
       const tokens = tokenizeTitle(item.title);
       if (isNearDuplicateTokens(tokens, now)) continue;
 
       const hits = findMatchedFavorites(item, favoriteSymbols, assets);
       if (hits.length > 0) {
-        memoryRecentSentTokens.push({ tokens, sentAt: now });
+        if (tokens.size >= 4) {
+          memoryRecentSentTokens.push({ tokens, sentAt: now });
+        }
         newMatches.push({ item, hits, titleKey });
       }
     }
 
     saveSeenNewsMap(seen);
+    saveRecentSentTokens(now);
 
     if (newMatches.length === 0) return 0;
     const toSend = newMatches.slice(0, 3);
+    const isFr = language === 'fr';
+    const summaryLabel = isFr ? 'Actualités favoris' : 'Favorite News';
 
     if (Capacitor.isNativePlatform()) {
       try {
@@ -587,13 +902,35 @@ export async function notifyFavoriteNews(
           const deterministicId = NEWS_ID_BASE + (hashString(titleKey) % NEWS_ID_SPAN);
           return {
             id: deterministicId,
-            title: `📰 ${hits.slice(0, 2).join(' · ')} — ${item.source || (language === 'fr' ? 'Actualité' : 'News')}`,
+            title: `📰 ${hits.slice(0, 2).join(' · ')} — ${item.source || (isFr ? 'Actualité' : 'News')}`,
             body: item.title,
+            largeBody: item.title,
+            summaryText: summaryLabel,
             channelId: CHANNEL_NEWS_ID,
+            group: GROUP_NEWS,
+            threadIdentifier: GROUP_NEWS,
+            autoCancel: true,
             schedule: { at: new Date(Date.now() + 800) },
             extra: { type: 'news', url: item.url },
           };
         });
+
+        // Separate group summary so Android One UI displays Favorite News apart from Macro Calendar
+        notifications.push({
+          id: NEWS_SUMMARY_ID,
+          title: isFr ? '📰 Actualités favoris' : '📰 Favorite News',
+          body: isFr
+            ? 'Actualités récentes liées à vos favoris'
+            : 'Latest news matching your favorites',
+          summaryText: isFr ? 'Actualités' : 'News',
+          channelId: CHANNEL_NEWS_ID,
+          group: GROUP_NEWS,
+          groupSummary: true,
+          autoCancel: true,
+          schedule: { at: new Date(Date.now() + 750) },
+          extra: { type: 'news_summary' },
+        });
+
         await LocalNotifications.schedule({ notifications });
         return toSend.length;
       } catch (err) {
@@ -633,8 +970,8 @@ export async function sendTestNotification(language: 'fr' | 'en' = 'fr'): Promis
       : '🔔 TradingAnalytics — Alerts active';
   const body =
     language === 'fr'
-      ? 'Vous recevrez les alertes Macro (impacts sélectionnés) et les actualités de vos favoris.'
-      : 'You will receive Macro alerts (selected impacts) and news for your favorites.';
+      ? 'Calendrier économique et Actualités Favoris sont désormais séparés en 2 groupes distincts.'
+      : 'Economic Calendar and Favorite News are now separated into 2 distinct groups.';
 
   if (Capacitor.isNativePlatform()) {
     await ensureNotificationChannels();
@@ -645,7 +982,11 @@ export async function sendTestNotification(language: 'fr' | 'en' = 'fr'): Promis
           title,
           body,
           channelId: CHANNEL_MACRO_ID,
+          group: GROUP_SYSTEM,
+          threadIdentifier: GROUP_SYSTEM,
+          autoCancel: true,
           schedule: { at: new Date(Date.now() + 600) },
+          extra: { type: 'test' },
         },
       ],
     });

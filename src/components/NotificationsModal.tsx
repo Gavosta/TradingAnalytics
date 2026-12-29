@@ -66,8 +66,8 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-400">
                 {isFr
-                  ? 'Alertes macro et actualités liées à vos favoris'
-                  : 'Macro alerts and news for your favorites'}
+                  ? '2 groupes séparés : Calendrier (regroupé par heure) & Actualités favoris'
+                  : '2 separate groups: Calendar (grouped by time) & Favorite news'}
               </p>
             </div>
           </div>

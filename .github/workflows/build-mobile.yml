@@ -126,14 +126,72 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          KEYSTORE_PASS=$(printf '%s' "$KEYSTORE_PASS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          KEY_PASS=$(printf '%s' "$KEY_PASS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > android/app/permanent.jks
+            KEYSTORE_FILE="${{ github.workspace }}/android/app/permanent.jks"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+
+            if ! KEYTOOL_OUT=$(keytool -J-Duser.language=en -list -v -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASS" 2>&1); then
+              echo "::error::Failed to open permanent.jks with ANDROID_KEYSTORE_PASSWORD. Verify ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
+              exit 1
+            fi
+
+            mapfile -t PRIVATE_ALIASES < <(printf '%s\n' "$KEYTOOL_OUT" | awk '
+              /^Alias name: / { alias = substr($0, 13) }
+              /^Entry type: PrivateKeyEntry/ { if (alias != "") print alias; alias = "" }
+            ')
+
+            RESOLVED_ALIAS=""
+            for a in "${PRIVATE_ALIASES[@]}"; do
+              if [ "$a" = "$KEY_ALIAS" ]; then
+                RESOLVED_ALIAS="$a"
+                break
+              fi
+            done
+
+            if [ -z "$RESOLVED_ALIAS" ]; then
+              KEY_ALIAS_LOWER=$(printf '%s' "$KEY_ALIAS" | tr '[:upper:]' '[:lower:]')
+              for a in "${PRIVATE_ALIASES[@]}"; do
+                a_lower=$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')
+                if [ "$a_lower" = "$KEY_ALIAS_LOWER" ]; then
+                  RESOLVED_ALIAS="$a"
+                  echo "::warning::ANDROID_KEY_ALIAS casing mismatch detected; using the exact alias stored in permanent.jks."
+                  break
+                fi
+              done
+            fi
+
+            if [ -z "$RESOLVED_ALIAS" ] && [ "${#PRIVATE_ALIASES[@]}" -eq 1 ]; then
+              RESOLVED_ALIAS="${PRIVATE_ALIASES[0]}"
+              echo "::warning::ANDROID_KEY_ALIAS did not match; using the sole PrivateKeyEntry alias found in permanent.jks. Please update your ANDROID_KEY_ALIAS GitHub Secret."
+            fi
+
+            if [ -z "$RESOLVED_ALIAS" ]; then
+              echo "::error::No key matching ANDROID_KEY_ALIAS found in permanent.jks (found ${#PRIVATE_ALIASES[@]} PrivateKeyEntry alias(es)). Update your ANDROID_KEY_ALIAS GitHub Secret."
+              exit 1
+            fi
+
+            DELIM="EOF_$(date +%s%N)"
+            {
+              echo "ANDROID_KEYSTORE_PATH<<${DELIM}"
+              echo "$KEYSTORE_FILE"
+              echo "${DELIM}"
+              echo "ANDROID_KEYSTORE_PASSWORD<<${DELIM}"
+              echo "$KEYSTORE_PASS"
+              echo "${DELIM}"
+              echo "ANDROID_KEY_ALIAS<<${DELIM}"
+              echo "$RESOLVED_ALIAS"
+              echo "${DELIM}"
+              echo "ANDROID_KEY_PASSWORD<<${DELIM}"
+              echo "$KEY_PASS"
+              echo "${DELIM}"
+            } >> "$GITHUB_ENV"
+
             echo "PERMANENT=true" >> "$GITHUB_OUTPUT"
-            echo "ANDROID_KEYSTORE_PATH=${{ github.workspace }}/android/app/permanent.jks" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
-            echo "Permanent keystore configured."
+            echo "Permanent keystore configured (${#PRIVATE_ALIASES[@]} private key entry verified)."
           else
             echo "PERMANENT=false" >> "$GITHUB_OUTPUT"
             echo "WARNING: Permanent keystore secrets not found; falling back to temporary debug key."

@@ -1,5 +1,6 @@
 import { Candle, Timeframe } from '../types';
 import { getApiUrl } from '../utils/apiConfig';
+import { nativeFetchYahooChartRaw, shouldUseNativeDirectFeeds } from './nativeApiFallback';
 
 const YAHOO_SYMBOL_MAP: Record<string, string> = {
   USDX: 'DX-Y.NYB',
@@ -43,7 +44,7 @@ const YAHOO_SYMBOL_MAP: Record<string, string> = {
   LVMH: 'MC.PA',
 };
 
-function resolveClientYahooSymbol(symbol: string): string {
+export function resolveClientYahooSymbol(symbol: string): string {
   const upper = symbol.trim().toUpperCase();
   if (YAHOO_SYMBOL_MAP[upper]) return YAHOO_SYMBOL_MAP[upper];
   if (upper.includes('/')) {
@@ -73,27 +74,29 @@ export async function fetchYahooFinanceCandles(
   beforeUnixSec?: number,
   forceRefresh = false
 ): Promise<Candle[] | null> {
-  try {
-    let query = `/api/public-candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}`;
-    if (beforeUnixSec && Number.isFinite(beforeUnixSec)) {
-      query += `&before=${Math.floor(beforeUnixSec)}`;
-    }
-    if (forceRefresh) {
-      query += `&refresh=1`;
-    }
-    const proxyUrl = getApiUrl(query);
-    const proxyRes = await fetch(proxyUrl, {
-      cache: 'no-store',
-      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(6000) : undefined,
-    });
-    if (proxyRes.ok) {
-      const json = await proxyRes.json();
-      if (Array.isArray(json?.candles) && json.candles.length > 0) {
-        return json.candles;
+  if (!shouldUseNativeDirectFeeds()) {
+    try {
+      let query = `/api/public-candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}`;
+      if (beforeUnixSec && Number.isFinite(beforeUnixSec)) {
+        query += `&before=${Math.floor(beforeUnixSec)}`;
       }
+      if (forceRefresh) {
+        query += `&refresh=1`;
+      }
+      const proxyUrl = getApiUrl(query);
+      const proxyRes = await fetch(proxyUrl, {
+        cache: 'no-store',
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(6000) : undefined,
+      });
+      if (proxyRes.ok) {
+        const json = await proxyRes.json();
+        if (Array.isArray(json?.candles) && json.candles.length > 0) {
+          return json.candles;
+        }
+      }
+    } catch {
+      // Try direct public endpoint if server proxy unavailable
     }
-  } catch {
-    // Try direct public endpoint if server proxy unavailable
   }
 
   const yahooSymbol = resolveClientYahooSymbol(symbol);
@@ -105,6 +108,19 @@ export async function fetchYahooFinanceCandles(
     const period2 = Math.floor(beforeUnixSec) - 1;
     const period1 = Math.max(0, period2 - 400 * tfConf.secondsPerBar);
     queryParams = `interval=${tfConf.interval}&period1=${period1}&period2=${period2}`;
+  }
+
+  if (shouldUseNativeDirectFeeds()) {
+    for (const sym of symbolsToTry) {
+      const result = await nativeFetchYahooChartRaw(sym, queryParams);
+      if (result) {
+        const parsed = parseYahooResponse({ chart: { result: [result] } }, timeframe);
+        if (parsed && parsed.length > 0) {
+          return beforeUnixSec ? parsed.filter((c) => c.time < beforeUnixSec) : parsed;
+        }
+      }
+    }
+    return null;
   }
 
   for (const sym of symbolsToTry) {

@@ -20,6 +20,7 @@ import {
 import { NewsItem } from '../types';
 import { fetchForexFactoryNews } from '../services/forexFactoryNewsService';
 import { getApiUrl } from '../utils/apiConfig';
+import { fetchNativeNews, shouldUseNativeDirectFeeds } from '../services/nativeApiFallback';
 import { formatNewsTimeWithOffset, parseNewsTimestampToMs } from '../utils/timezone';
 import { translateNewsItem, translateSentimentLabel } from '../utils/newsTranslator';
 
@@ -515,10 +516,16 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       const qs = params.toString();
 
       const [rssRes, ffRes] = await Promise.allSettled([
-        fetch(getApiUrl(`/api/news${qs ? `?${qs}` : ''}`), {
-          cache: 'no-store',
-          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(9000) : undefined,
-        }).then(async (r) => (r.ok ? ((await r.json())?.items as NewsItem[]) : [])),
+        shouldUseNativeDirectFeeds()
+          ? fetchNativeNews({
+              lang: feedLangScope,
+              tickers: selectedTickers.length > 0 ? selectedTickers.slice(0, 5).join(',') : undefined,
+              forceRefresh,
+            }).then((r) => r.items)
+          : fetch(getApiUrl(`/api/news${qs ? `?${qs}` : ''}`), {
+              cache: 'no-store',
+              signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(9000) : undefined,
+            }).then(async (r) => (r.ok ? ((await r.json())?.items as NewsItem[]) : [])),
         fetchForexFactoryNews(forceRefresh),
       ]);
 

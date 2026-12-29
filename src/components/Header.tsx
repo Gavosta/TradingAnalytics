@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Landmark,
   Bell,
+  Download,
 } from 'lucide-react';
 import { Asset, Timeframe } from '../types';
 import { FeedSourceType } from '../services/unifiedMarketData';
@@ -49,6 +50,9 @@ interface HeaderProps {
   driveLastBackupAt?: Date | null;
   onOpenNotifications?: () => void;
   notificationsEnabled?: boolean;
+  onOpenUpdateModal?: () => void;
+  hasAppUpdate?: boolean;
+  latestAppTag?: string | null;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -83,12 +87,15 @@ export const Header: React.FC<HeaderProps> = ({
   driveLastBackupAt,
   onOpenNotifications,
   notificationsEnabled = false,
+  onOpenUpdateModal,
+  hasAppUpdate = false,
+  latestAppTag = null,
 }) => {
   const { language, setLanguage, t } = useLanguage();
 
   return (
     <>
-      <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-slate-100 sticky top-0 z-30">
+      <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-slate-100 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
         {/* Top Bar */}
         <div className="px-2.5 sm:px-4 py-1.5 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-3">
           {/* Brand logo & Asset Picker */}
@@ -174,6 +181,41 @@ export const Header: React.FC<HeaderProps> = ({
                 <Bell className="w-3.5 h-3.5 shrink-0" />
                 {notificationsEnabled && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute top-1.5 right-1.5" />
+                )}
+              </button>
+            )}
+
+            {/* GitHub Releases App Update Button */}
+            {onOpenUpdateModal && (
+              <button
+                type="button"
+                onClick={onOpenUpdateModal}
+                className={`relative flex items-center justify-center gap-1.5 p-2 ${
+                  hasAppUpdate ? 'sm:px-2.5' : ''
+                } rounded-lg border text-xs font-bold transition-all min-h-[36px] min-w-[36px] cursor-pointer ${
+                  hasAppUpdate
+                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-500'
+                }`}
+                title={
+                  hasAppUpdate
+                    ? language === 'fr'
+                      ? `Mise à jour ${latestAppTag || ''} disponible sur GitHub`
+                      : `Update ${latestAppTag || ''} available on GitHub`
+                    : language === 'fr'
+                    ? 'Vérifier les mises à jour GitHub (APK)'
+                    : 'Check GitHub APK updates'
+                }
+                aria-label={language === 'fr' ? 'Mises à jour' : 'Updates'}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                {hasAppUpdate && (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse absolute -top-0.5 -right-0.5" />
+                    <span className="hidden sm:inline font-mono text-[11px]">
+                      {latestAppTag || (language === 'fr' ? 'MÀJ' : 'Update')}
+                    </span>
+                  </>
                 )}
               </button>
             )}

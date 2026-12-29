@@ -62,6 +62,17 @@ import {
 import { useLanguage } from './context/LanguageContext';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { getApiUrl } from './utils/apiConfig';
+import {
+  fetchNativeEconomicCalendar,
+  fetchNativeNews,
+  shouldUseNativeDirectFeeds,
+} from './services/nativeApiFallback';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import {
+  checkForGitHubUpdate,
+  isNativeAndroid,
+  UpdateCheckResult,
+} from './services/appUpdaterService';
 
 const DEFAULT_SHORTCUT_SYMBOLS = [
   'NAS100',
@@ -114,6 +125,35 @@ export default function App() {
   // UI Tabs & Modals
   const [activeTab, setActiveTab] = useState<'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal'>('chart');
   const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
+
+  const handleCheckForAppUpdate = useCallback(async (respectThrottle = false) => {
+    setIsCheckingUpdate(true);
+    try {
+      const result = await checkForGitHubUpdate({ respectThrottle });
+      if (result) {
+        setUpdateInfo(result);
+      }
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  }, []);
+
+  // Auto-check GitHub Releases silently on Android startup (throttled every 15 min)
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const timer = setTimeout(() => {
+      handleCheckForAppUpdate(true);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [handleCheckForAppUpdate]);
+
+  const handleOpenUpdateModal = useCallback(() => {
+    setIsUpdateModalOpen(true);
+    handleCheckForAppUpdate(false);
+  }, [handleCheckForAppUpdate]);
 
   // Google Drive Auth Gate & Primary Database state (in-memory token managed in googleDriveBackup.ts)
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
@@ -882,6 +922,13 @@ export default function App() {
   // Fetch live global news (FR + EN) for real geopolitical confluence (wars, sanctions, deals)
   const loadLiveGeoNews = useCallback(async (forceRefresh = false) => {
     try {
+      if (shouldUseNativeDirectFeeds()) {
+        const payload = await fetchNativeNews({ lang: 'all', forceRefresh });
+        if (Array.isArray(payload?.items)) {
+          setLiveNewsItems(payload.items);
+        }
+        return;
+      }
       const url = getApiUrl(`/api/news?lang=all${forceRefresh ? '&refresh=1' : ''}`);
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return;
@@ -1096,7 +1143,9 @@ export default function App() {
         refreshAllMarketQuotes(true),
         loadLiveMacroSummary(true),
         loadLiveGeoNews(true),
-        fetch(getApiUrl('/api/economic-calendar?refresh=1'), { cache: 'no-store' }),
+        shouldUseNativeDirectFeeds()
+          ? fetchNativeEconomicCalendar(true)
+          : fetch(getApiUrl('/api/economic-calendar?refresh=1'), { cache: 'no-store' }),
         currentUser?.uid ? handleManualUserSync() : Promise.resolve(),
       ]);
     } finally {
@@ -1420,6 +1469,9 @@ export default function App() {
         driveLastBackupAt={driveLastBackupAt}
         onOpenNotifications={() => setIsNotifModalOpen(true)}
         notificationsEnabled={notifPrefs.enabled && notifPermission === 'granted'}
+        onOpenUpdateModal={handleOpenUpdateModal}
+        hasAppUpdate={Boolean(updateInfo?.hasUpdate)}
+        latestAppTag={updateInfo?.latestTag || null}
       />
 
       {/* Main Container */}
@@ -1565,6 +1617,13 @@ export default function App() {
         onToggleMaster={handleToggleNotificationsMaster}
         onUpdatePrefs={handleUpdateNotificationPrefs}
         onSendTest={handleSendTestNotification}
+      />
+      <AppUpdateModal
+        isOpen={isUpdateModalOpen}
+        onClose={() => setIsUpdateModalOpen(false)}
+        updateInfo={updateInfo}
+        isChecking={isCheckingUpdate}
+        onCheckNow={() => handleCheckForAppUpdate(false)}
       />
       <OfflineIndicator />
     </div>

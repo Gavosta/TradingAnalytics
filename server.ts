@@ -765,6 +765,16 @@ app.get("/api/news", async (req, res) => {
   const frenchFeeds = [
     // Ultra-fast breaking French financial & macro aggregators (often < 15 min old)
     {
+      source: "Yahoo Finance FR",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=site:fr.finance.yahoo.com+(bourse+OR+march%C3%A9s+OR+bitcoin+OR+forex+OR+cac+OR+or)+when:2d&hl=fr&gl=FR&ceid=FR:fr",
+    },
+    {
+      source: "MSN Finance FR",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=site:msn.com+(bourse+OR+finance+OR+march%C3%A9s+OR+%C3%A9conomie+OR+bitcoin+OR+forex)+when:2d&hl=fr&gl=FR&ceid=FR:fr",
+    },
+    {
       source: "Google Actualités FR",
       isAggregator: true,
       url: "https://news.google.com/rss/search?q=(site:fr.investing.com+OR+site:lesechos.fr+OR+site:bfmtv.com+OR+site:zonebourse.com+OR+site:boursorama.com)+when:1d&hl=fr&gl=FR&ceid=FR:fr",
@@ -807,6 +817,17 @@ app.get("/api/news", async (req, res) => {
 
   const englishFeeds = [
     // Ultra-fast global breaking wires (often < 10 min old)
+    { source: "Yahoo Finance", url: "https://finance.yahoo.com/news/rssindex" },
+    {
+      source: "Yahoo Finance",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=site:finance.yahoo.com+(markets+OR+stocks+OR+forex+OR+fed+OR+bitcoin)+when:1d&hl=en-US&gl=US&ceid=US:en",
+    },
+    {
+      source: "MSN Money",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=site:msn.com/en-us/money+(stocks+OR+markets+OR+fed+OR+forex+OR+bitcoin)+when:2d&hl=en-US&gl=US&ceid=US:en",
+    },
     { source: "CNBC", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114" },
     { source: "CNBC World", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362" },
     { source: "Bloomberg Markets", url: "https://feeds.bloomberg.com/markets/news.rss" },

@@ -1,5 +1,6 @@
 import { MacroEvent } from '../components/EconomicDataSection';
 import { getApiUrl } from '../utils/apiConfig';
+import { fetchNativeEconomicCalendar, shouldUseNativeDirectFeeds } from './nativeApiFallback';
 
 export interface ForexFactoryRawEvent {
   title: string;
@@ -55,9 +56,30 @@ function loadOfficialFFCache(): { events: MacroEvent[]; syncedAt: string } | nul
 export async function fetchForexFactoryEvents(forceRefresh = false): Promise<{ events: MacroEvent[]; source: string; syncedAt: string }> {
   let serverTVFallback: { events: MacroEvent[]; syncedAt: string } | null = null;
 
-  // 1. Try local server API route first (aggregates Forex Factory official feed + TradingView live actuals)
-  try {
-    const res = await fetch(getApiUrl(`/api/economic-calendar${forceRefresh ? '?refresh=1' : ''}`), {
+  // 1. Inside standalone native Capacitor APK (no VITE_API_BASE_URL), fetch directly via CapacitorHttp
+  if (shouldUseNativeDirectFeeds()) {
+    try {
+      const data = await fetchNativeEconomicCalendar(forceRefresh);
+      if (Array.isArray(data.events) && data.events.length > 0) {
+        const parsed = parseForexFactoryData(data.events);
+        const syncedAt = data.syncedAt || new Date().toISOString();
+        saveOfficialFFCache(parsed, syncedAt);
+        return {
+          events: parsed,
+          source:
+            data.source === 'live_forex_factory'
+              ? 'Forex Factory Officiel + Temps Réel'
+              : 'Calendrier Économique Live (Temps Réel)',
+          syncedAt,
+        };
+      }
+    } catch {
+      // fall through to cache
+    }
+  } else {
+    // 1. Try local server API route first (aggregates Forex Factory official feed + TradingView live actuals)
+    try {
+      const res = await fetch(getApiUrl(`/api/economic-calendar${forceRefresh ? '?refresh=1' : ''}`), {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(8000) : undefined,
@@ -78,8 +100,9 @@ export async function fetchForexFactoryEvents(forceRefresh = false): Promise<{ e
         serverTVFallback = { events: parsed, syncedAt };
       }
     }
-  } catch {
-    // try direct public feeds
+    } catch {
+      // try direct public feeds
+    }
   }
 
   // 2. Direct external FairEconomy Forex Factory feed from user browser IP (keyless fallback when server IP is rate-limited)

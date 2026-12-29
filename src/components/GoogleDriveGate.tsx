@@ -17,7 +17,7 @@ export const GoogleDriveLoadingScreen: React.FC<{ message?: string }> = ({ messa
   const { language } = useLanguage();
   const isFr = language === 'fr';
   return (
-    <div className="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+    <div className="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 flex items-center justify-center p-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <div className="flex flex-col items-center gap-4 text-center max-w-sm">
         <div className="p-3 bg-cyan-600 rounded-xl text-slate-50">
           <TrendingUp className="w-7 h-7 stroke-[2.25]" />
@@ -48,9 +48,9 @@ export const GoogleDriveGate: React.FC<GoogleDriveGateProps> = ({
   const isFr = language === 'fr';
 
   return (
-    <div className="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 font-sans flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+    <div className="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 font-sans flex flex-col items-center justify-center p-4 sm:p-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] relative overflow-hidden">
       {/* Top right language toggle */}
-      <div className="absolute top-4 right-4 z-10">
+      <div className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 z-10">
         <button
           type="button"
           onClick={() => setLanguage(isFr ? 'en' : 'fr')}

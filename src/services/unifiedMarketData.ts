@@ -1,7 +1,8 @@
 import { Candle, Timeframe } from '../types';
 import { getApiUrl } from '../utils/apiConfig';
 import { fetchBinanceCandles, toBinancePair } from './realtimeMarket';
-import { fetchYahooFinanceCandles } from './yahooFinance';
+import { fetchYahooFinanceCandles, resolveClientYahooSymbol } from './yahooFinance';
+import { fetchNativePublicQuotes, shouldUseNativeDirectFeeds } from './nativeApiFallback';
 
 export interface UnifiedCandleResult {
   candles: Candle[];
@@ -167,6 +168,16 @@ export async function fetchPublicQuotes(
   forceRefresh = false
 ): Promise<Record<string, LiveQuoteResult>> {
   if (!symbols || symbols.length === 0) return {};
+  if (shouldUseNativeDirectFeeds()) {
+    try {
+      return (await fetchNativePublicQuotes(symbols, resolveClientYahooSymbol, forceRefresh)) as Record<
+        string,
+        LiveQuoteResult
+      >;
+    } catch {
+      return {};
+    }
+  }
   try {
     const chunkSize = 35;
     const merged: Record<string, LiveQuoteResult> = {};

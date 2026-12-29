@@ -4,6 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { getApiUrl } from '../utils/apiConfig';
 import { fetchPublicQuotes } from '../services/unifiedMarketData';
 import { fetchBinance24hTickers, toBinancePair } from '../services/realtimeMarket';
+import { fetchNativeFxRates, shouldUseNativeDirectFeeds } from '../services/nativeApiFallback';
 import {
   ResponsiveContainer,
   BarChart,
@@ -186,24 +187,27 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
   const syncLiveFxAndQuotes = useCallback(async (forceRefresh = false) => {
     try {
-      const fxRes = await fetch(getApiUrl(`/api/fx-rates${forceRefresh ? '?refresh=1' : ''}`), {
-        cache: 'no-store',
-      });
-      if (fxRes.ok) {
-        const fxJson = await fxRes.json();
-        if (fxJson?.rates && typeof fxJson.rates === 'object') {
-          setLiveRates((prev) => {
-            const next = { ...prev };
-            Object.keys(next).forEach((code) => {
-              const liveRate = Number(fxJson.rates[code]);
-              if (Number.isFinite(liveRate) && liveRate > 0) {
-                next[code] = { ...next[code], rate: liveRate };
-              }
-            });
-            return next;
+      let fxJson: any = null;
+      if (shouldUseNativeDirectFeeds()) {
+        fxJson = await fetchNativeFxRates(forceRefresh);
+      } else {
+        const fxRes = await fetch(getApiUrl(`/api/fx-rates${forceRefresh ? '?refresh=1' : ''}`), {
+          cache: 'no-store',
+        });
+        if (fxRes.ok) fxJson = await fxRes.json();
+      }
+      if (fxJson?.rates && typeof fxJson.rates === 'object') {
+        setLiveRates((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((code) => {
+            const liveRate = Number(fxJson.rates[code]);
+            if (Number.isFinite(liveRate) && liveRate > 0) {
+              next[code] = { ...next[code], rate: liveRate };
+            }
           });
-          setFxSyncLabel(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
-        }
+          return next;
+        });
+        setFxSyncLabel(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
       }
     } catch {
       // keep existing rates on transient error

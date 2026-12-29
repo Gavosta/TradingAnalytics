@@ -10,11 +10,11 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: false,
-    backgroundColor: '#030712',
+    backgroundColor: '#0d1117',
   },
   ios: {
     contentInset: 'always',
-    backgroundColor: '#030712',
+    backgroundColor: '#0d1117',
   },
 };
 

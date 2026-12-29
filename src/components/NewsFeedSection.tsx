@@ -457,10 +457,22 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
   const [newsList, setNewsList] = useState<NewsItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [customTickerInput, setCustomTickerInput] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('TOUT');
+  const [feedLangScope, setFeedLangScope] = useState<'all' | 'fr' | 'en'>(() => {
+    try {
+      const saved = localStorage.getItem('trading_app_news_lang_scope');
+      if (saved === 'all' || saved === 'fr' || saved === 'en') return saved;
+    } catch {
+      // ignore
+    }
+    return 'all';
+  });
+  const [maxAgeFilter, setMaxAgeFilter] = useState<'1h' | '6h' | '24h' | 'all'>('all');
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -479,13 +491,25 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
     }
   }, [selectedTickers]);
 
-  const loadNews = async (forceRefresh = false) => {
-    setIsLoading(true);
+  useEffect(() => {
+    try {
+      localStorage.setItem('trading_app_news_lang_scope', feedLangScope);
+    } catch {
+      // ignore
+    }
+  }, [feedLangScope]);
+
+  const loadNews = async (forceRefresh = false, silent = false) => {
+    if (!silent) {
+      setIsLoading(true);
+    } else {
+      setIsRefreshing(true);
+    }
     let items: NewsItem[] = [];
 
     try {
       const params = new URLSearchParams();
-      params.set('lang', language === 'en' ? 'en' : 'fr');
+      params.set('lang', feedLangScope);
       if (selectedTickers.length > 0) params.set('tickers', selectedTickers.slice(0, 5).join(','));
       if (forceRefresh) params.set('refresh', '1');
       const qs = params.toString();
@@ -493,7 +517,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       const [rssRes, ffRes] = await Promise.allSettled([
         fetch(getApiUrl(`/api/news${qs ? `?${qs}` : ''}`), {
           cache: 'no-store',
-          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(8000) : undefined,
+          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(9000) : undefined,
         }).then(async (r) => (r.ok ? ((await r.json())?.items as NewsItem[]) : [])),
         fetchForexFactoryNews(forceRefresh),
       ]);
@@ -503,24 +527,40 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
       const combined: NewsItem[] = [...rssItems, ...ffItems];
 
-      // De-duplicate by normalized title
-      const seenTitles = new Set<string>();
-      items = combined.filter((item) => {
-        const key = item.title.slice(0, 35).toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (!key || seenTitles.has(key)) return false;
-        seenTitles.add(key);
-        return true;
-      });
+      // De-duplicate by normalized title, keeping whichever version is fresher (or has an image)
+      const byKey = new Map<string, NewsItem>();
+      for (const item of combined) {
+        const key = item.title
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '')
+          .slice(0, 40);
+        if (!key) continue;
+        const existing = byKey.get(key);
+        if (!existing) {
+          byKey.set(key, item);
+        } else {
+          const msNew = parseNewsTimestampToMs(item.time_published);
+          const msOld = parseNewsTimestampToMs(existing.time_published);
+          if (msNew > msOld + 5 * 60_000 || (!existing.banner_image && item.banner_image && msNew >= msOld - 5 * 60_000)) {
+            byKey.set(key, { ...item, banner_image: item.banner_image || existing.banner_image });
+          } else if (!existing.banner_image && item.banner_image) {
+            existing.banner_image = item.banner_image;
+          }
+        }
+      }
+      items = Array.from(byKey.values());
     } catch (e) {
       console.warn('Error loading live news:', e);
       items = [];
     }
 
-    // Sort: published news (<= now) newest-first, upcoming scheduled releases (> now) soonest-first
+    // Sort: published news (<= now) strictly newest-first, upcoming scheduled releases (> now) soonest-first
     const nowMs = Date.now();
     items = items.filter((item) => {
       const ms = parseNewsTimestampToMs(item.time_published);
-      return ms > 0 && nowMs - ms <= 7 * 86400_000;
+      return ms > 0 && nowMs - ms <= 48 * 3600_000;
     });
     items.sort((a, b) => {
       const timeA = parseNewsTimestampToMs(a.time_published);
@@ -531,10 +571,14 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       return futureA ? timeA - timeB : timeB - timeA;
     });
 
-    setNewsList(items);
+    if (items.length > 0 || !silent) {
+      setNewsList(items);
+    }
+    setNowTick(Date.now());
     setIsLoading(false);
+    setIsRefreshing(false);
     setLastRefreshed(
-      new Date().toLocaleTimeString('fr-FR', {
+      new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'fr-FR', {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
@@ -543,13 +587,16 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   };
 
   useEffect(() => {
-    loadNews(true);
+    loadNews(true, newsList.length > 0);
     const timer = setInterval(() => {
-      loadNews(false);
+      loadNews(false, true);
+    }, 20000);
+    const tickTimer = setInterval(() => {
+      setNowTick(Date.now());
     }, 30000);
 
     const handleForceRefresh = () => {
-      loadNews(true);
+      loadNews(true, newsList.length > 0);
     };
     window.addEventListener('api_keys_updated', handleForceRefresh);
     window.addEventListener('account_connected_refresh', handleForceRefresh);
@@ -557,11 +604,12 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
     return () => {
       clearInterval(timer);
+      clearInterval(tickTimer);
       window.removeEventListener('api_keys_updated', handleForceRefresh);
       window.removeEventListener('account_connected_refresh', handleForceRefresh);
       window.removeEventListener('app_force_refresh', handleForceRefresh);
     };
-  }, [selectedTickers, activeSource, language]);
+  }, [selectedTickers, activeSource, feedLangScope, language]);
 
   const toggleTicker = (sym: string) => {
     const cleanSym = sym.trim().toUpperCase();
@@ -644,14 +692,34 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
   // Filter and sort news items (strictly most recent first)
   const filteredNewsList = useMemo(() => {
+    const maxAgeMs =
+      maxAgeFilter === '1h'
+        ? 3600_000
+        : maxAgeFilter === '6h'
+        ? 6 * 3600_000
+        : maxAgeFilter === '24h'
+        ? 24 * 3600_000
+        : Infinity;
+
     return newsList
       .filter((item) => {
-        // 1. Filter by category
+        // 1. Filter by freshness window (upcoming events remain visible on 'all' and '24h')
+        if (maxAgeMs !== Infinity) {
+          const itemMs = parseNewsTimestampToMs(item.time_published);
+          const age = nowTick - itemMs;
+          if (age < -60_000) {
+            if (maxAgeFilter === '1h' || maxAgeFilter === '6h') return false;
+          } else if (age > maxAgeMs) {
+            return false;
+          }
+        }
+
+        // 2. Filter by category
         if (!itemMatchesCategory(item, activeCategoryFilter)) {
           return false;
         }
 
-        // 2. Filter by search query (symbol, company name, or keyword)
+        // 3. Filter by search query (symbol, company name, or keyword)
         if (searchQuery.trim()) {
           if (!itemMatchesSearchQuery(item, searchQuery)) {
             return false;
@@ -661,19 +729,19 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         return true;
       })
       .sort((a, b) => {
-        const nowMs = Date.now();
         const timeA = parseNewsTimestampToMs(a.time_published);
         const timeB = parseNewsTimestampToMs(b.time_published);
-        const futureA = timeA > nowMs + 60_000;
-        const futureB = timeB > nowMs + 60_000;
+        const futureA = timeA > nowTick + 60_000;
+        const futureB = timeB > nowTick + 60_000;
         if (futureA !== futureB) return futureA ? 1 : -1;
         return futureA ? timeA - timeB : timeB - timeA;
       });
-  }, [newsList, activeCategoryFilter, searchQuery]);
+  }, [newsList, activeCategoryFilter, searchQuery, maxAgeFilter, nowTick]);
 
   const clearAllFilters = () => {
     setSearchQuery('');
     setActiveCategoryFilter('TOUT');
+    setMaxAgeFilter('all');
   };
 
   return (
@@ -798,9 +866,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                   : "Priority monitored watchlist symbols:"}
               </span>
             </span>
-            <span className="text-[11px] font-mono text-cyan-400 font-bold">
-              {selectedTickers.length} {language === 'fr' ? "symbole(s) actif(s)" : "active symbol(s)"}
-            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -915,7 +980,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
           </div>
 
           {/* Active Filter Clear Button */}
-          {(activeCategoryFilter !== 'TOUT' || searchQuery.trim() !== '') && (
+          {(activeCategoryFilter !== 'TOUT' || searchQuery.trim() !== '' || maxAgeFilter !== 'all') && (
             <button
               onClick={clearAllFilters}
               className="text-xs font-medium text-rose-400 hover:text-rose-300 flex items-center gap-1 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 px-2.5 py-1 rounded-lg transition-all"
@@ -924,6 +989,57 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               <span>{language === 'fr' ? "Réinitialiser les filtres" : "Reset filters"}</span>
             </button>
           )}
+        </div>
+
+        {/* Breaking Feed Scope, Freshness Filter & Instant Refresh */}
+        <div className="pt-2.5 border-t border-slate-850 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Source / Language Scope */}
+            <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+              {([
+                { id: 'all', label: language === 'fr' ? 'FR + Monde' : 'FR + Global' },
+                { id: 'fr', label: 'FR' },
+                { id: 'en', label: language === 'fr' ? 'Monde (EN)' : 'Global (EN)' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFeedLangScope(opt.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    feedLangScope === opt.id
+                      ? 'bg-cyan-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Freshness Window */}
+            <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+              <Clock className="w-3.5 h-3.5 text-slate-500 ml-1.5 mr-0.5 shrink-0" />
+              {([
+                { id: '1h', label: '1h' },
+                { id: '6h', label: '6h' },
+                { id: '24h', label: '24h' },
+                { id: 'all', label: language === 'fr' ? 'Tout' : 'All' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMaxAgeFilter(opt.id)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    maxAgeFilter === opt.id
+                      ? 'bg-slate-800 text-cyan-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 

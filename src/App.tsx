@@ -8,12 +8,12 @@ import {
   TradingJournalEntry,
   TradeScenario,
   StockPortfolioItem,
+  NewsItem,
 } from './types';
 import { INITIAL_ASSETS } from './utils/marketData';
 import { evaluateMarketDecision } from './utils/technicalIndicators';
 import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
-import { MarketSessionsCard } from './components/MarketSessionsCard';
 import { TradingJournalSection } from './components/TradingJournalSection';
 import { StockPortfolioSection } from './components/StockPortfolioSection';
 import { EconomicDataSection } from './components/EconomicDataSection';
@@ -824,6 +824,7 @@ export default function App() {
 
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
   const [liveMacroEvents, setLiveMacroEvents] = useState<EconomicCalendarEvent[]>([]);
+  const [liveNewsItems, setLiveNewsItems] = useState<NewsItem[]>([]);
 
   // Fetch live Forex Factory events for Decision Engine confluence
   const loadLiveMacroSummary = useCallback(async (forceRefresh = false) => {
@@ -851,6 +852,21 @@ export default function App() {
       }
     } catch {
       // keep existing live macro summary
+    }
+  }, []);
+
+  // Fetch live global news (FR + EN) for real geopolitical confluence (wars, sanctions, deals)
+  const loadLiveGeoNews = useCallback(async (forceRefresh = false) => {
+    try {
+      const url = getApiUrl(`/api/news?lang=all${forceRefresh ? '&refresh=1' : ''}`);
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return;
+      const payload = await res.json();
+      if (Array.isArray(payload?.items)) {
+        setLiveNewsItems(payload.items as NewsItem[]);
+      }
+    } catch {
+      // keep existing live news items
     }
   }, []);
 
@@ -936,6 +952,7 @@ export default function App() {
   useEffect(() => {
     refreshAllMarketQuotes(true);
     loadLiveMacroSummary(false);
+    loadLiveGeoNews(false);
 
     const fastBinanceInterval = setInterval(async () => {
       const tickerMap = await fetchBinance24hTickers().catch(() => null);
@@ -968,12 +985,17 @@ export default function App() {
       loadLiveMacroSummary(false);
     }, 300000);
 
+    const geoNewsInterval = setInterval(() => {
+      loadLiveGeoNews(false);
+    }, 60000);
+
     return () => {
       clearInterval(fastBinanceInterval);
       clearInterval(publicQuotesInterval);
       clearInterval(macroInterval);
+      clearInterval(geoNewsInterval);
     };
-  }, [refreshAllMarketQuotes, loadLiveMacroSummary]);
+  }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews]);
 
   // Global manual + app-open/focus refresh coordinator (refreshes Markets, News & Macro together)
   const lastFocusRefreshRef = useRef<number>(Date.now());
@@ -987,19 +1009,18 @@ export default function App() {
         }).catch(() => {});
       }
 
-      const newsLang = language === 'en' ? 'en' : 'fr';
       window.dispatchEvent(new CustomEvent('app_force_refresh'));
       await Promise.allSettled([
         refreshAllMarketQuotes(true),
         loadLiveMacroSummary(true),
-        fetch(getApiUrl(`/api/news?lang=${newsLang}&refresh=1`), { cache: 'no-store' }),
+        loadLiveGeoNews(true),
         fetch(getApiUrl('/api/economic-calendar?refresh=1'), { cache: 'no-store' }),
         currentUser?.uid ? handleManualUserSync() : Promise.resolve(),
       ]);
     } finally {
       setTimeout(() => setIsRefreshingAll(false), 450);
     }
-  }, [refreshAllMarketQuotes, loadLiveMacroSummary, currentUser?.uid, handleManualUserSync, language]);
+  }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews, currentUser?.uid, handleManualUserSync]);
 
   // Automatically refresh Markets, News & Macro once right when the app opens (authenticated)
   useEffect(() => {
@@ -1204,8 +1225,14 @@ export default function App() {
     }
   };
 
-  // Evaluate Decision Engine with live assets & live Forex Factory macro calendar
-  const decisionScore = evaluateMarketDecision(candles, activeAsset, assets, liveMacroEvents);
+  // Evaluate Decision Engine with live assets, live macro calendar & live geopolitical news
+  const decisionScore = evaluateMarketDecision(
+    candles,
+    activeAsset,
+    assets,
+    liveMacroEvents,
+    liveNewsItems
+  );
 
   const handleAddCustomAsset = (newAsset: Asset) => {
     let updatedAssets = assets;
@@ -1337,9 +1364,6 @@ export default function App() {
                 handleRefreshAll();
               }}
             />
-
-            {/* Market Sessions & Peak Volatility Hours */}
-            <MarketSessionsCard />
 
             {/* Pensée de Riche & Mindset du Jour */}
             <DailyWealthMindsetCard />

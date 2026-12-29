@@ -488,9 +488,6 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
                 {favoriteAssets.length}
               </span>
             </h3>
-            <span className="hidden md:inline-block text-xs text-slate-400">
-              — {language === 'fr' ? 'Cliquez sur un favori pour synchroniser immédiatement le graphique et le moteur de décision' : 'Click any favorite to instantly synchronize chart & decision engine'}
-            </span>
           </div>
 
           <div className="flex items-center gap-1.5">

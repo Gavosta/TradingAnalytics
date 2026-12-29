@@ -89,8 +89,8 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
   };
 
   const getPillarColor = (score: number) => {
-    if (score >= 70) return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
-    if (score <= 45) return 'text-rose-400 bg-rose-500/10 border-rose-500/30';
+    if (score >= 60) return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
+    if (score <= 40) return 'text-rose-400 bg-rose-500/10 border-rose-500/30';
     return 'text-amber-400 bg-amber-500/10 border-amber-500/30';
   };
 
@@ -109,9 +109,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                 {t('decision.4pillars', '4-Piliers Confluence')}
               </span>
             </h3>
-            <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-              {t('decision.subtitle', 'Analyse multi-dimensionnelle : 200H EMA/SMA + Pétrole + Banques Centrales + FED/FOMC/CPI/NFP + DXY/Silver')}
-            </p>
           </div>
         </div>
 
@@ -451,9 +448,13 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                {language === 'fr' 
-                  ? "Tensions logistiques dans le détroit d'Ormuz augmentant la prime de risque géopolitique sur les matières premières énergétiques et métaux précieux."
-                  : "Logistical tensions in the Strait of Hormuz boosting geopolitical risk premium across energy and precious metals."}
+                {decision.geopoliticalFactors.length > 0
+                  ? language === 'fr'
+                    ? `${decision.geopoliticalFactors.length} dépêche(s) géopolitique(s) en direct (guerres, sanctions, accords) influencent la prime de risque et la demande refuge.`
+                    : `${decision.geopoliticalFactors.length} live geopolitical headline(s) (wars, sanctions, deals) currently influence the risk premium and safe-haven demand.`
+                  : language === 'fr'
+                  ? "Aucune dépêche majeure de guerre, sanctions ou accord détectée actuellement dans le flux live. Suivi continu de la prime pétrolière WTI."
+                  : "No major war, sanctions, or trade-deal headline currently detected in the live feed. Continuously tracking WTI oil risk premium."}
               </p>
             </div>
 
@@ -475,38 +476,46 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-3">
-            {decision.geopoliticalFactors.map((factor) => (
-              <div
-                key={factor.id}
-                className="p-3.5 bg-slate-950/90 rounded-lg border border-slate-800 space-y-1.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-slate-100 text-xs flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0"></span>
-                    {factor.title}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] font-mono text-slate-400 px-2 py-0.5 bg-slate-900 border border-slate-800 rounded">
-                      {factor.region}
-                    </span>
-                    <span
-                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                        factor.impact === 'HAUSSIER'
-                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                          : factor.impact === 'BAISSIER'
-                          ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                          : 'bg-slate-800 text-slate-300 border border-slate-700'
-                      }`}
-                    >
-                      {factor.impact === 'HAUSSIER' ? (language === 'fr' ? 'HAUSSIER' : 'BULLISH') : factor.impact === 'BAISSIER' ? (language === 'fr' ? 'BAISSIER' : 'BEARISH') : factor.impact} ({factor.severity})
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {factor.description}
-                </p>
+            {decision.geopoliticalFactors.length === 0 ? (
+              <div className="p-4 bg-slate-950/90 rounded-lg border border-slate-800 text-xs text-slate-400 leading-relaxed">
+                {language === 'fr'
+                  ? "Aucune dépêche géopolitique majeure (guerre, frappes, sanctions, accord commercial ou trêve) n'est détectée dans le flux live actuel. Le pilier Géopolitique reste neutre (50/100)."
+                  : "No major geopolitical headline (war, strikes, sanctions, trade deal, or ceasefire) is currently detected in the live feed. The Geopolitics pillar remains neutral (50/100)."}
               </div>
-            ))}
+            ) : (
+              decision.geopoliticalFactors.map((factor) => (
+                <div
+                  key={factor.id}
+                  className="p-3.5 bg-slate-950/90 rounded-lg border border-slate-800 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-100 text-xs flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0"></span>
+                      {factor.title}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] font-mono text-slate-400 px-2 py-0.5 bg-slate-900 border border-slate-800 rounded">
+                        {factor.region}
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
+                          factor.impact === 'HAUSSIER'
+                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                            : factor.impact === 'BAISSIER'
+                            ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                        }`}
+                      >
+                        {factor.impact === 'HAUSSIER' ? (language === 'fr' ? 'HAUSSIER' : 'BULLISH') : factor.impact === 'BAISSIER' ? (language === 'fr' ? 'BAISSIER' : 'BEARISH') : factor.impact} ({factor.severity})
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {factor.description}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

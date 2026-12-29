@@ -10,6 +10,8 @@ import {
   Asset,
   AlgorithmicRecommendation,
   EconomicCalendarEvent,
+  GeopoliticalFactor,
+  NewsItem,
 } from '../types';
 
 /**
@@ -245,7 +247,8 @@ export function evaluateMarketDecision(
   candles: Candle[],
   asset?: Asset,
   allAssets: Asset[] = [],
-  liveMacroEvents: EconomicCalendarEvent[] = []
+  liveMacroEvents: EconomicCalendarEvent[] = [],
+  liveNewsItems: NewsItem[] = []
 ): MarketDecisionScore {
   const findLiveAsset = (candidates: string[]) =>
     allAssets.find((a) => candidates.includes(a.symbol.toUpperCase()));
@@ -438,124 +441,224 @@ export function evaluateMarketDecision(
 
   // ==========================================
   // PILLAR 2: GEOPOLITICAL FACTORS (25%)
+  // Live news-driven: wars, strikes, conflicts, sanctions, tariffs, trade deals, ceasefires
   // ==========================================
-  const category = asset?.category || 'crypto';
-  const symbol = asset?.symbol || 'BTC/USD';
+  const symbol = (asset?.symbol || '').toUpperCase();
+  const isSafeHavenMetal = /XAU|GOLD|XAG|SILVER|PAXG/.test(symbol);
+  const isEnergy = /WTI|BRENT|OIL|USOIL|UKOIL|NGAS|NATGAS|GAS/.test(symbol);
+  const isForex =
+    asset?.category === 'forex' ||
+    (!isSafeHavenMetal &&
+      !isEnergy &&
+      /^(EUR|GBP|USD|JPY|CHF|AUD|NZD|CAD)\/(EUR|GBP|USD|JPY|CHF|AUD|NZD|CAD)$/.test(symbol));
+  const isCrypto = asset?.category === 'crypto' && !isSafeHavenMetal && !isEnergy;
 
-  let geoScore = 65;
-  const geopoliticalFactors = [];
+  const normalizeGeoText = (text: string) =>
+    text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
 
-  if (category === 'crypto') {
-    geoScore = 78;
-    geopoliticalFactors.push(
-      {
-        id: 'geo_1',
-        title: 'Adoption Réglementaire & Cadre MiCA II',
-        region: 'Union Européenne & US',
-        impact: 'HAUSSIER' as const,
-        severity: 'ÉLEVÉ' as const,
-        description: 'Clarté légale accrue sur les actifs numériques favorisant les flux d\'investisseurs institutionnels.',
-      },
-      {
-        id: 'geo_2',
-        title: 'Tensions Géopolitiques & Réserve de Valeur',
-        region: 'Moyen-Orient & Asie',
-        impact: 'HAUSSIER' as const,
-        severity: 'MODÉRÉ' as const,
-        description: 'Demande soutenue pour Bitcoin comme actif de diversification transfrontalière et anti-censure.',
+  const HARD_CONFLICT_RE =
+    /\b(guerre|war|wars|wartime|frappe|frappes|strike|strikes|airstrike|airstrikes|missile|missiles|drone|drones|attaque|attaques|attack|attacks|bombardement|bombardments|bombing|invasion|invade|envahit|conflit|conflict|conflicts|combat|combats|armee|military|militaire|troops|troupes|nucleaire|nuclear|blocus|blockade|represailles|retaliation|retaliate|offensive|artillery|artillerie|escalade|escalation|escalate|ceasefire|cessez-le-feu|treve|truce|traite de paix|peace treaty|peace deal|accord de paix)\b/;
+
+  const STATE_WAR_ONLY_RE =
+    /\b(guerre|war|wars|missile|missiles|airstrike|airstrikes|invasion|invade|troops|troupes|nucleaire|nuclear|blocus|blockade|ceasefire|cessez-le-feu|treve|truce|traite de paix|peace treaty|peace deal|accord de paix|ormuz|hormuz|mer rouge|red sea)\b/;
+
+  const CYBER_HACK_NOISE_RE =
+    /\b(pirate|pirates|piratage|hacker|hackers|hack|hacking|cyberattack|cyberattacks|cyberattaque|cyberattaques|ransomware|malware|phishing|breach|data leak|plateformes? d'echange)\b/;
+
+  const ESCALATION_RE =
+    /\b(guerre|war|wars|wartime|frappe|frappes|strike|strikes|airstrike|airstrikes|missile|missiles|drone|drones|attaque|attaques|attack|attacks|bombardement|bombardments|bombing|invasion|invade|envahit|conflit|conflict|conflicts|combat|combats|armee|military|militaire|troops|troupes|nucleaire|nuclear|blocus|blockade|embargo|sanction|sanctions|tarif|tarifs|tariff|tariffs|droits de douane|guerre commerciale|trade war|chip curb|chip curbs|export ban|export curb|ormuz|hormuz|mer rouge|red sea|houthi|houthis|hamas|hezbollah|otan|nato|represailles|retaliation|retaliate|offensive|artillery|artillerie|escalade|escalation|escalate|coup d'etat|annex|sabotage|tensions geopolitiques|geopolitical risk|geopolitical tension|geopolitical tensions|crise geopolitique|opep|opec)\b/;
+
+  const DEESCALATION_RE =
+    /\b(cessez-le-feu|ceasefire|treve|truce|accord de paix|peace deal|peace talks|peace treaty|traite de paix|accord commercial|trade deal|trade agreement|trade truce|treve commerciale|desescalade|de-escalation|detente|levee des sanctions|lift sanctions|ease sanctions|suspend tariffs|suspension des droits|reouverture.*ormuz|reopen.*hormuz|accord bilateral|bilateral deal|diplomatic breakthrough|signe un accord|conclut un accord|deal reached|peace agreement|negociations de paix)\b/;
+
+  const GEO_ENTITY_RE =
+    /\b(iran|israel|gaza|liban|lebanon|syrie|syria|irak|iraq|yemen|arabie|saudi|golfe|gulf|ormuz|hormuz|mer rouge|red sea|moyen-orient|middle east|ukraine|russie|russia|moscou|moskva|kremlin|kiev|kyiv|poutine|putin|otan|nato|chine|china|pekin|beijing|taiwan|japon|japan|coree|korea|inde|india|cuba|venezuela|mexique|mexico|canada|etats-unis|united states|usa|us|trump|maison blanche|white house|pentagon|pentagone|union europeenne|eu|europe|onu|un|g7|g20|brics|opep|opec)\b/;
+
+  const CRYPTO_NOISE_RE =
+    /\b(bitcoin|btc|ethereum|eth|solana|sol|crypto|cryptomonnaie|cryptocurrencies|altcoin|defi|nft|mica|stablecoin|memecoin|binance|coinbase|xrp|dogecoin|cardano)\b/;
+
+  const detectRegion = (norm: string): string => {
+    if (/\b(iran|israel|gaza|liban|lebanon|syrie|syria|irak|iraq|yemen|houthi|hamas|hezbollah|arabie|saudi|golfe|gulf|ormuz|hormuz|mer rouge|red sea|moyen-orient|middle east)\b/.test(norm)) {
+      return 'Moyen-Orient';
+    }
+    if (/\b(ukraine|russie|russia|moscou|kremlin|kiev|kyiv|poutine|putin|otan|nato)\b/.test(norm)) {
+      return "Europe de l'Est";
+    }
+    if (/\b(chine|china|pekin|beijing|taiwan|japon|japan|coree|korea|inde|india)\b/.test(norm)) {
+      return 'Asie-Pacifique';
+    }
+    if (/\b(cuba|venezuela|mexique|mexico|canada|etats-unis|united states|usa|trump|maison blanche|white house|pentagon|pentagone)\b/.test(norm)) {
+      return 'Amériques';
+    }
+    if (/\b(union europeenne|europe|france|allemagne|germany|royaume-uni|uk|bruxelles|brussels)\b/.test(norm)) {
+      return 'Europe';
+    }
+    if (/\b(afrique|africa|sahel|soudan|sudan|congo|nigeria)\b/.test(norm)) {
+      return 'Afrique';
+    }
+    return 'Monde / Global';
+  };
+
+  const formatGeoAge = (rawTime: string): string => {
+    if (!rawTime) return '';
+    let dt = new Date(rawTime);
+    if (isNaN(dt.getTime()) && /^\d{8}T\d{6}/.test(rawTime)) {
+      const iso = `${rawTime.slice(0, 4)}-${rawTime.slice(4, 6)}-${rawTime.slice(6, 8)}T${rawTime.slice(9, 11)}:${rawTime.slice(11, 13)}:${rawTime.slice(13, 15)}Z`;
+      dt = new Date(iso);
+    }
+    if (isNaN(dt.getTime())) return '';
+    const diffMin = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
+    if (diffMin < 1) return "à l'instant";
+    if (diffMin < 60) return `il y a ${diffMin} min`;
+    const diffH = Math.round(diffMin / 60);
+    if (diffH < 48) return `il y a ${diffH} h`;
+    return `il y a ${Math.round(diffH / 24)} j`;
+  };
+
+  const geopoliticalFactors: GeopoliticalFactor[] = [];
+  const seenTitles = new Set<string>();
+  let geoDelta = 0;
+  let escalationCount = 0;
+  let deescalationCount = 0;
+
+  for (const item of liveNewsItems) {
+    if (!item?.title) continue;
+    const normTitle = normalizeGeoText(item.title);
+    const normCombined = normalizeGeoText(`${item.title} ${item.summary || ''}`);
+
+    // Skip crypto-only, regulatory, or cyberattack/hack stories unless tied to state warfare
+    if ((CRYPTO_NOISE_RE.test(normTitle) || CYBER_HACK_NOISE_RE.test(normTitle)) && !STATE_WAR_ONLY_RE.test(normTitle)) {
+      continue;
+    }
+
+    const hasEscalation = ESCALATION_RE.test(normTitle);
+    const hasDeescalation = DEESCALATION_RE.test(normTitle);
+    if (!hasEscalation && !hasDeescalation) continue;
+
+    // Require geopolitical context (entity or explicit war/conflict/peace/trade-war keyword)
+    const hasStrongKeyword =
+      HARD_CONFLICT_RE.test(normTitle) ||
+      /\b(embargo|sanctions|tariffs|droits de douane|trade war|guerre commerciale|trade deal|trade truce|accord commercial|ormuz|hormuz|mer rouge|red sea|opec|opep|chip curb|chip curbs)\b/.test(normTitle);
+    if (!hasStrongKeyword && !GEO_ENTITY_RE.test(normCombined)) continue;
+
+    const dedupeKey = normTitle.replace(/[^a-z0-9]/g, '').slice(0, 48);
+    if (seenTitles.has(dedupeKey)) continue;
+    seenTitles.add(dedupeKey);
+
+    const isHighSeverity =
+      HARD_CONFLICT_RE.test(normTitle) ||
+      /\b(embargo|blockade|blocus|ormuz|hormuz|mer rouge|red sea|guerre commerciale|trade war|sanctions)\b/.test(normTitle);
+    const severity: 'ÉLEVÉ' | 'MODÉRÉ' = isHighSeverity ? 'ÉLEVÉ' : 'MODÉRÉ';
+
+    let eventTypeLabel = 'Tensions / Conflit';
+    let impact: 'HAUSSIER' | 'BAISSIER' | 'NEUTRE' = 'NEUTRE';
+    let impactExplanation = 'Impact géopolitique mixte.';
+
+    if (hasDeescalation && !/\b(frappe|strike|missile|attaque|attack|invasion|combat|bombing|bombardement)\b/.test(normTitle)) {
+      deescalationCount += 1;
+      eventTypeLabel = 'Accord / Trêve';
+      if (isSafeHavenMetal) {
+        impact = 'BAISSIER';
+        impactExplanation = 'Détente ou accord réduisant la prime refuge sur l’Or / Argent.';
+      } else if (isEnergy) {
+        impact = 'BAISSIER';
+        impactExplanation = 'Détente géopolitique allégeant la prime de risque sur l’énergie.';
+      } else if (isForex) {
+        impact = 'NEUTRE';
+        impactExplanation = 'Réduction de la volatilité refuge sur les devises.';
+      } else {
+        impact = 'HAUSSIER';
+        impactExplanation = 'Accord / détente favorable à l’appétit pour le risque.';
       }
-    );
-    checklist.push({
-      id: 'geo_check',
-      title: 'Contexte Géopolitique Crypto',
-      category: 'Géopolitique',
-      status: 'VALIDE',
-      description: 'Environnement réglementaire favorable et attrait comme valeur refuge numérique.',
-    });
-  } else if (category === 'commodities' || symbol.includes('XAU') || symbol.includes('OIL')) {
-    geoScore = 82;
-    geopoliticalFactors.push(
-      {
-        id: 'geo_com_1',
-        title: 'Tensions Énergétiques & Approvisionnement',
-        region: 'Golfe Persique / Détroit d\'Ormuz',
-        impact: 'HAUSSIER' as const,
-        severity: 'ÉLEVÉ' as const,
-        description: 'Risques sur la chaîne logistique pétrolière maintenant une prime de risque élevée sur les matières premières.',
-      },
-      {
-        id: 'geo_com_2',
-        title: 'Achats Massifs des Banques Centrales',
-        region: 'Global (BRICS)',
-        impact: 'HAUSSIER' as const,
-        severity: 'ÉLEVÉ' as const,
-        description: 'Achats d\'Or record par les banques centrales asiatiques pour réduire leur dépendance au Dollar.',
+    } else if (hasEscalation && hasDeescalation) {
+      escalationCount += 1;
+      deescalationCount += 1;
+      eventTypeLabel = 'Conflit & Négociations';
+      impact = 'NEUTRE';
+      impactExplanation = 'Signaux mixtes entre escalade et pourparlers diplomatiques.';
+    } else {
+      escalationCount += 1;
+      eventTypeLabel = /\b(sanction|tarif|tariff|douane|embargo|trade war|guerre commerciale|chip curb)\b/.test(normTitle)
+        ? 'Sanctions / Droits de douane'
+        : 'Guerre / Frappes / Tensions';
+      if (isSafeHavenMetal) {
+        impact = 'HAUSSIER';
+        impactExplanation = 'Risque géopolitique soutenant l’achat d’Or / Argent comme valeur refuge.';
+      } else if (isEnergy) {
+        impact = 'HAUSSIER';
+        impactExplanation = 'Risque d’approvisionnement soutenant la prime sur le pétrole / énergie.';
+      } else if (isForex) {
+        impact = 'NEUTRE';
+        impactExplanation = 'Tensions favorisant la volatilité et les devises refuges (USD/CHF).';
+      } else if (isCrypto) {
+        impact = 'BAISSIER';
+        impactExplanation = 'Aversion au risque pouvant peser à court terme sur les actifs risqués.';
+      } else {
+        impact = 'BAISSIER';
+        impactExplanation = 'Aversion au risque (risk-off) pénalisant les actions et indices.';
       }
-    );
-    checklist.push({
-      id: 'geo_check',
-      title: 'Tensions Géopolitiques & Refuges',
-      category: 'Géopolitique',
-      status: 'VALIDE',
-      description: 'Prime de risque géopolitique élevée soutenant la demande d\'Or et de matières premières.',
-    });
-  } else if (category === 'forex') {
-    geoScore = 58;
-    geopoliticalFactors.push(
-      {
-        id: 'geo_fx_1',
-        title: 'Politiques Monétaires Divergentes FED vs BCE',
-        region: 'États-Unis / Zone Euro',
-        impact: 'HAUSSIER' as const,
-        severity: 'MODÉRÉ' as const,
-        description: 'Maintien de taux réels élevés soutenant la valeur relative de la devise de référence.',
-      },
-      {
-        id: 'geo_fx_2',
-        title: 'Barrières Douanières Commerciales',
-        region: 'US / Asie-Pacifique',
-        impact: 'BAISSIER' as const,
-        severity: 'MODÉRÉ' as const,
-        description: 'Incertitudes sur la croissance des échanges commerciaux mondiaux créant de la volatilité FX.',
-      }
-    );
-    checklist.push({
-      id: 'geo_check',
-      title: 'Politique Macro & Devises',
-      category: 'Géopolitique',
-      status: 'ATTENTION',
-      description: 'Divergence des politiques des banques centrales générant des oscillations de devises.',
-    });
-  } else {
-    // Stocks / Indices
-    geoScore = 72;
-    geopoliticalFactors.push(
-      {
-        id: 'geo_stk_1',
-        title: 'Investissements Majeurs Semi-conducteurs & IA',
-        region: 'US & Asie East',
-        impact: 'HAUSSIER' as const,
-        severity: 'ÉLEVÉ' as const,
-        description: 'Soutien gouvernemental massif pour la souveraineté technologique et les infrastructures IA.',
-      },
-      {
-        id: 'geo_stk_2',
-        title: 'Frais de Financement & Taux Corporate',
-        region: 'Amérique du Nord',
-        impact: 'NEUTRE' as const,
-        severity: 'MODÉRÉ' as const,
-        description: 'Stabilité des coûts d\'emprunt d\'entreprises au T3 2026.',
-      }
-    );
-    checklist.push({
-      id: 'geo_check',
-      title: 'Climat Macro-Économique Actions',
-      category: 'Géopolitique',
-      status: 'VALIDE',
-      description: 'Dynamique d\'innovation technologique compensant les coûts d\'emprunt actuels.',
-    });
+    }
+
+    const weight = severity === 'ÉLEVÉ' ? 10 : 6;
+    if (impact === 'HAUSSIER') geoDelta += weight;
+    else if (impact === 'BAISSIER') geoDelta -= weight;
+
+    if (geopoliticalFactors.length < 5) {
+      const ageLabel = formatGeoAge(item.time_published);
+      const sourceMeta = [item.source || 'Actualité Live', ageLabel].filter(Boolean).join(' · ');
+      geopoliticalFactors.push({
+        id: `geo_live_${item.id || geopoliticalFactors.length}`,
+        title: item.title,
+        region: detectRegion(normCombined),
+        impact,
+        severity,
+        description: `${sourceMeta} — ${eventTypeLabel} : ${impactExplanation}`,
+      });
+    }
   }
-  const geopoliticalScore = geoScore;
+
+  const geopoliticalScore =
+    geopoliticalFactors.length === 0 ? 50 : Math.max(15, Math.min(92, 50 + geoDelta));
+
+  const geoAssetRole = isSafeHavenMetal
+    ? 'demande accrue pour la valeur refuge (Or/Argent)'
+    : isEnergy
+    ? 'prime de risque énergétique (Pétrole)'
+    : isForex
+    ? 'volatilité sur les devises refuges (USD/CHF)'
+    : 'climat risk-off / risk-on sur le marché';
+
+  let geoChecklistDesc: string;
+  if (geopoliticalFactors.length === 0) {
+    geoChecklistDesc =
+      'Aucune dépêche majeure de guerre, sanctions ou accord détectée actuellement dans le flux d’actualités live.';
+  } else if (escalationCount > 0 && deescalationCount > 0) {
+    geoChecklistDesc = `${escalationCount} tension(s)/guerre(s)/sanction(s) et ${deescalationCount} accord(s)/trêve détecté(s) en direct — ${geoAssetRole}.`;
+  } else if (escalationCount > 0) {
+    geoChecklistDesc = `${escalationCount} dépêche(s) de guerre, frappes ou sanctions détectée(s) en direct — ${geoAssetRole}.`;
+  } else {
+    geoChecklistDesc = `${deescalationCount} accord(s), trêve(s) ou détente détecté(s) en direct — ${geoAssetRole}.`;
+  }
+
+  checklist.push({
+    id: 'geo_check',
+    title: isSafeHavenMetal
+      ? 'Géopolitique Live & Valeur Refuge (Guerres, Sanctions & Accords)'
+      : 'Géopolitique Live (Guerres, Sanctions & Accords)',
+    category: 'Géopolitique',
+    status:
+      geopoliticalFactors.length === 0
+        ? 'ATTENTION'
+        : geopoliticalScore >= 60
+        ? 'VALIDE'
+        : geopoliticalScore <= 40
+        ? 'NON_VALIDE'
+        : 'ATTENTION',
+    description: geoChecklistDesc,
+  });
 
   // ==========================================
   // PILLAR 3: MARKET SENTIMENT & POSITIONING (20%)
@@ -613,14 +716,23 @@ export function evaluateMarketDecision(
     );
   }
 
+  const neutralMacroCount = Math.max(0, economicEvents.length - bullishMacroCount - bearishMacroCount);
+
   checklist.push({
     id: 'macro_check',
     title: 'Calendrier Macro-Économique Live (Forex Factory)',
     category: 'Calendrier Macro',
-    status: economicEvents.length === 0 ? 'ATTENTION' : bearishMacroCount > bullishMacroCount ? 'ATTENTION' : 'VALIDE',
+    status:
+      economicEvents.length === 0
+        ? 'ATTENTION'
+        : macroCalendarScore >= 60
+        ? 'VALIDE'
+        : macroCalendarScore <= 40
+        ? 'NON_VALIDE'
+        : 'ATTENTION',
     description:
       economicEvents.length > 0
-        ? `${economicEvents.length} annonce(s) macro live suivie(s) dont ${highImpactEvents.length} à impact fort.`
+        ? `${economicEvents.length} annonce(s) macro live (dont ${highImpactEvents.length} à impact fort) — ${bullishMacroCount} haussière(s), ${bearishMacroCount} baissière(s), ${neutralMacroCount} neutre(s) (score ${macroCalendarScore}/100).`
         : 'Synchronisation du flux officiel Forex Factory en cours.',
   });
 

@@ -749,18 +749,52 @@ function parseRssDate(raw: string): Date {
   return new Date(s);
 }
 
-// Live Financial RSS News Aggregation Endpoint (Language-aware: FR / EN)
+// Live Financial RSS News Aggregation Endpoint (Ultra-fresh, Language-aware: FR / EN / ALL)
 app.get("/api/news", async (req, res) => {
   const tickersQuery = String(req.query.tickers || "").trim();
   const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
-  const lang = String(req.query.lang || "fr").toLowerCase().startsWith("en") ? "en" : "fr";
+  const rawLang = String(req.query.lang || "fr").toLowerCase();
+  const lang = rawLang === "all" ? "all" : rawLang.startsWith("en") ? "en" : "fr";
+  const cacheKey = `${lang}:${tickersQuery.toLowerCase()}`;
   const now = Date.now();
-  const cached = liveNewsCacheByLang[lang];
-  if (!forceRefresh && !tickersQuery && cached && now - cached.timestamp < 2 * 60_000 && cached.items.length > 0) {
+  const cached = liveNewsCacheByLang[cacheKey];
+  if (!forceRefresh && cached && now - cached.timestamp < 30_000 && cached.items.length > 0) {
     return res.json(cached);
   }
 
   const frenchFeeds = [
+    // Ultra-fast breaking French financial & macro aggregators (often < 15 min old)
+    {
+      source: "Google Actualités FR",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=(site:fr.investing.com+OR+site:lesechos.fr+OR+site:bfmtv.com+OR+site:zonebourse.com+OR+site:boursorama.com)+when:1d&hl=fr&gl=FR&ceid=FR:fr",
+    },
+    {
+      source: "Google Actualités Marchés",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=(bourse+OR+nasdaq+OR+cac40+OR+bitcoin+OR+forex+OR+or+OR+p%C3%A9trole+OR+fed+OR+bce+OR+trump)+when:6h&hl=fr&gl=FR&ceid=FR:fr",
+    },
+    {
+      source: "Google Actualités CA",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=(bourse+OR+march%C3%A9s+OR+%C3%A9conomie+OR+bitcoin+OR+dollar)+when:1d&hl=fr&gl=CA&ceid=CA:fr",
+    },
+    {
+      source: "Google Actualités Crypto",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=(bitcoin+OR+ethereum+OR+crypto+OR+solana)+when:1d&hl=fr&gl=FR&ceid=FR:fr",
+    },
+    // Investing.com FR direct feeds (real-time with images)
+    { source: "Investing.com FR", url: "https://fr.investing.com/rss/news.rss" },
+    { source: "Investing.com FR", url: "https://fr.investing.com/rss/news_25.rss" },
+    { source: "Investing.com FR", url: "https://fr.investing.com/rss/news_285.rss" },
+    { source: "Investing.com FR", url: "https://fr.investing.com/rss/news_11.rss" },
+    { source: "Investing.com FR", url: "https://fr.investing.com/rss/news_1.rss" },
+    { source: "Investing.com FR", url: "https://fr.investing.com/rss/news_301.rss" },
+    // Major French financial & crypto outlets
+    { source: "Cointelegraph FR", url: "https://fr.cointelegraph.com/rss" },
+    { source: "Cryptoast", url: "https://cryptoast.fr/feed/" },
+    { source: "Journal du Coin", url: "https://journalducoin.com/feed/" },
     { source: "Radio-Canada Éco", url: "https://ici.radio-canada.ca/rss/4169" },
     { source: "La Presse Affaires", url: "https://www.lapresse.ca/affaires/rss" },
     { source: "TVA Argent", url: "https://www.tvanouvelles.ca/argent/rss.xml" },
@@ -769,11 +803,29 @@ app.get("/api/news", async (req, res) => {
     { source: "BFM Économie", url: "https://www.bfmtv.com/rss/economie/" },
     { source: "BFM Entreprises", url: "https://www.bfmtv.com/rss/economie/entreprises/" },
     { source: "La Libre Éco", url: "https://www.lalibre.be/arc/outboundfeeds/rss/section/economie/?outputType=xml" },
-    { source: "20 Minutes Éco", url: "https://www.20minutes.fr/feeds/rss-economie.xml" },
-    { source: "Cointelegraph FR", url: "https://fr.cointelegraph.com/rss" },
   ];
 
   const englishFeeds = [
+    // Ultra-fast global breaking wires (often < 10 min old)
+    { source: "CNBC", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114" },
+    { source: "CNBC World", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362" },
+    { source: "Bloomberg Markets", url: "https://feeds.bloomberg.com/markets/news.rss" },
+    {
+      source: "Reuters",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=site:reuters.com+(markets+OR+stocks+OR+economy+OR+fed+OR+oil+OR+gold)+when:1d&hl=en-US&gl=US&ceid=US:en",
+    },
+    { source: "FinancialJuice", url: "https://www.financialjuice.com/feed.ashx?xy=rss" },
+    { source: "Investing.com", url: "https://www.investing.com/rss/news.rss" },
+    { source: "Investing.com", url: "https://www.investing.com/rss/news_25.rss" },
+    { source: "Investing.com", url: "https://www.investing.com/rss/news_11.rss" },
+    { source: "Investing.com", url: "https://www.investing.com/rss/news_1.rss" },
+    {
+      source: "Google Finance",
+      isAggregator: true,
+      url: "https://news.google.com/rss/search?q=(stock+market+OR+forex+OR+bitcoin+OR+fed+OR+nasdaq)+when:6h&hl=en-US&gl=US&ceid=US:en",
+    },
+    // Major financial & crypto publications
     { source: "WSJ Markets", url: "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain" },
     { source: "Financial Times", url: "https://www.ft.com/rss/home" },
     { source: "MarketWatch", url: "https://feeds.marketwatch.com/marketwatch/topstories/" },
@@ -783,7 +835,15 @@ app.get("/api/news", async (req, res) => {
     { source: "Bitcoinist", url: "https://bitcoinist.com/feed/" },
   ];
 
-  const feeds = lang === "fr" ? [...frenchFeeds] : [...englishFeeds];
+  const feeds =
+    lang === "all"
+      ? [
+          ...frenchFeeds.slice(0, 12),
+          ...englishFeeds.slice(0, 12),
+        ]
+      : lang === "fr"
+      ? [...frenchFeeds]
+      : [...englishFeeds];
 
   if (tickersQuery) {
     const cleanQ = tickersQuery
@@ -793,72 +853,96 @@ app.get("/api/news", async (req, res) => {
       .slice(0, 5)
       .join(" OR ");
     if (cleanQ) {
-      feeds.push(
-        lang === "fr"
-          ? {
-              source: "Google Actualités",
-              url: `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ + " bourse OR finance when:3d")}&hl=fr&gl=FR&ceid=FR:fr`,
-            }
-          : {
-              source: "Google Finance",
-              url: `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ + " stock market when:3d")}&hl=en-US&gl=US&ceid=US:en`,
-            }
-      );
+      if (lang === "fr" || lang === "all") {
+        feeds.push({
+          source: "Google Actualités",
+          isAggregator: true,
+          url: `https://news.google.com/rss/search?q=${encodeURIComponent(`(${cleanQ}) (bourse OR finance OR crypto OR marché) when:1d`)}&hl=fr&gl=FR&ceid=FR:fr`,
+        });
+      }
+      if (lang === "en" || lang === "all") {
+        feeds.push({
+          source: "Google Finance",
+          isAggregator: true,
+          url: `https://news.google.com/rss/search?q=${encodeURIComponent(`(${cleanQ}) (stock OR market OR crypto) when:1d`)}&hl=en-US&gl=US&ceid=US:en`,
+        });
+      }
     }
   }
 
-  const maxAgeMs = 72 * 3600_000;
-  const maxFutureMs = 5 * 60_000;
+  const maxAgeMs = 48 * 3600_000;
+  const preferredAgeMs = 24 * 3600_000;
+  const maxFutureMs = 2 * 60_000;
+  const quoteSpamRegex = /cours action .* cotation bourse|stock price today|live quote|cotation en direct/i;
 
   const results = await Promise.allSettled(
-    feeds.map(async (feed) => {
+    feeds.map(async (feed: { source: string; url: string; isAggregator?: boolean }) => {
       const fetchRes = await fetch(feed.url, {
         headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
           Accept: "application/rss+xml, application/xml, text/xml, */*",
         },
-        signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(5000) : undefined,
+        signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(4800) : undefined,
       });
       if (!fetchRes.ok) return [];
       const xml = await fetchRes.text();
       const itemBlocks = xml.match(/<item[\s\S]*?<\/item>/gi) || [];
-      return itemBlocks.slice(0, 12).map((block, idx) => {
-        const rawTitle = extractXmlTag(block, "title");
-        const title = rawTitle.replace(/ - Google Actualités$/, "").replace(/ - Google News$/, "").trim();
-        const link = extractXmlTag(block, "link") || "https://www.google.com/finance";
-        const pubDateRaw = extractXmlTag(block, "pubDate");
-        const pubDate = parseRssDate(pubDateRaw);
-        const pubMs = pubDate.getTime();
-        if (!title || Number.isNaN(pubMs)) return null;
-        // Reject stale articles (> 72h old) and bad future timestamps
-        if (now - pubMs > maxAgeMs || pubMs - now > maxFutureMs) return null;
 
-        const timePublished = pubDate.toISOString();
-        const summary = extractXmlTag(block, "description").slice(0, 260) || title;
-        const sourceTag = extractXmlTag(block, "source") || feed.source;
-        const bannerImage = extractXmlImage(block);
-        const sent = inferNewsSentiment(`${title} ${summary}`);
-        const tickers = detectNewsTickers(`${title} ${summary}`);
+      const parsed = itemBlocks
+        .slice(0, 80)
+        .map((block, idx) => {
+          const rawTitle = extractXmlTag(block, "title");
+          const sourceTag = extractXmlTag(block, "source") || feed.source;
+          let title = rawTitle
+            .replace(/^FinancialJuice:\s*/i, "")
+            .replace(/\s*-\s*Google (?:Actualités|News)$/i, "")
+            .trim();
+          if (feed.isAggregator && sourceTag && title.endsWith(` - ${sourceTag}`)) {
+            title = title.slice(0, -(` - ${sourceTag}`).length).trim();
+          }
+          if (!title || quoteSpamRegex.test(title)) return null;
 
-        return {
-          id: `rss-${lang}-${feed.source.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${idx}-${pubMs}`,
-          title,
-          url: link,
-          time_published: timePublished,
-          authors: [sourceTag],
-          summary,
-          banner_image: bannerImage,
-          source: feed.source,
-          overall_sentiment_score: sent.score,
-          overall_sentiment_label: sent.label,
-          ticker_sentiment: tickers.map((t) => ({
-            ticker: t,
-            relevance_score: "0.9",
-            ticker_sentiment_score: String(sent.score),
-            ticker_sentiment_label: sent.label,
-          })),
-        };
-      }).filter(Boolean);
+          const link = extractXmlTag(block, "link") || "https://www.google.com/finance";
+          const pubDateRaw = extractXmlTag(block, "pubDate");
+          const pubDate = parseRssDate(pubDateRaw);
+          const pubMs = pubDate.getTime();
+          if (Number.isNaN(pubMs)) return null;
+          // Reject stale articles (> 48h old) and invalid future timestamps
+          if (now - pubMs > maxAgeMs || pubMs - now > maxFutureMs) return null;
+
+          const timePublished = pubDate.toISOString();
+          const rawSummary = extractXmlTag(block, "description").replace(/^FinancialJuice:\s*/i, "").trim();
+          const summary = (rawSummary && rawSummary.length > 15 ? rawSummary : title).slice(0, 260);
+          const bannerImage = extractXmlImage(block);
+          const sent = inferNewsSentiment(`${title} ${summary}`);
+          const tickers = detectNewsTickers(`${title} ${summary}`);
+          const displaySource = feed.isAggregator && sourceTag ? sourceTag : feed.source;
+
+          return {
+            id: `rss-${lang}-${displaySource.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${idx}-${pubMs}`,
+            title,
+            url: link,
+            time_published: timePublished,
+            authors: [sourceTag],
+            summary,
+            banner_image: bannerImage,
+            source: displaySource,
+            overall_sentiment_score: sent.score,
+            overall_sentiment_label: sent.label,
+            ticker_sentiment: tickers.map((t) => ({
+              ticker: t,
+              relevance_score: "0.9",
+              ticker_sentiment_score: String(sent.score),
+              ticker_sentiment_label: sent.label,
+            })),
+            _pubMs: pubMs,
+          };
+        })
+        .filter(Boolean) as Array<any>;
+
+      // Sort strictly newest-first BEFORE limiting per feed so Google News never drops the newest items
+      parsed.sort((a, b) => b._pubMs - a._pubMs);
+      return parsed.slice(0, 18);
     })
   );
 
@@ -866,21 +950,45 @@ app.get("/api/news", async (req, res) => {
   for (const r of results) {
     if (r.status === "fulfilled" && Array.isArray(r.value)) {
       for (const item of r.value) {
-        const key = item.title.slice(0, 42).toLowerCase().replace(/[^a-z0-9]/g, "");
+        const key = item.title
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "")
+          .slice(0, 42);
         if (!key) continue;
         const existing = byKey.get(key);
-        if (!existing || (!existing.banner_image && item.banner_image)) {
+        if (!existing) {
           byKey.set(key, item);
+        } else {
+          // Prefer whichever has a fresher timestamp, or an image when nearly simultaneous
+          const timeDiff = item._pubMs - existing._pubMs;
+          if (timeDiff > 5 * 60_000 || (Math.abs(timeDiff) <= 5 * 60_000 && !existing.banner_image && item.banner_image)) {
+            byKey.set(key, {
+              ...item,
+              banner_image: item.banner_image || existing.banner_image,
+            });
+          } else if (!existing.banner_image && item.banner_image) {
+            existing.banner_image = item.banner_image;
+          }
         }
       }
     }
   }
 
-  const allItems = Array.from(byKey.values());
-  allItems.sort((a, b) => new Date(b.time_published).getTime() - new Date(a.time_published).getTime());
-  const payload = { items: allItems, lang, syncedAt: new Date().toISOString(), timestamp: now };
-  if (!tickersQuery && allItems.length > 0) {
-    liveNewsCacheByLang[lang] = payload;
+  let allItems = Array.from(byKey.values());
+  allItems.sort((a, b) => b._pubMs - a._pubMs);
+
+  // Prefer articles from the last 24h whenever there are plenty of fresh items
+  const last24h = allItems.filter((item) => now - item._pubMs <= preferredAgeMs);
+  if (last24h.length >= 20) {
+    allItems = last24h;
+  }
+
+  const cleanedItems = allItems.slice(0, 140).map(({ _pubMs, ...rest }) => rest);
+  const payload = { items: cleanedItems, lang, syncedAt: new Date().toISOString(), timestamp: now };
+  if (cleanedItems.length > 0) {
+    liveNewsCacheByLang[cacheKey] = payload;
   }
   res.json(payload);
 });

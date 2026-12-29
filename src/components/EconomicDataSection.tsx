@@ -637,10 +637,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
         {/* Quick Period Buttons (Forex Factory style) */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 mr-1">
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
-              <span>{language === 'fr' ? 'Période Forex Factory :' : 'Forex Factory Period:'}</span>
-            </span>
 
             <button
               onClick={() => {
@@ -648,7 +644,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setSelectedDay(null);
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                quickPeriod === 'this_week'
+                !selectedDay && quickPeriod === 'this_week'
                   ? 'bg-cyan-600 text-slate-50'
                   : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
@@ -662,7 +658,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setSelectedDay(weekRanges.todayIso);
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                quickPeriod === 'today'
+                selectedDay === weekRanges.todayIso
                   ? 'bg-cyan-600 text-slate-50'
                   : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
@@ -676,7 +672,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setSelectedDay(null);
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                quickPeriod === 'next_week'
+                !selectedDay && quickPeriod === 'next_week'
                   ? 'bg-cyan-600 text-slate-50'
                   : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
@@ -690,17 +686,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 setSelectedDay(null);
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                quickPeriod === 'month'
+                !selectedDay && quickPeriod === 'month'
                   ? 'bg-cyan-600 text-slate-50'
                   : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-slate-100 hover:border-slate-700'
               }`}
             >
               <span>{language === 'fr' ? 'Mois Complet' : 'Full Month'}</span>
             </button>
-          </div>
-
-          <div className="text-xs text-slate-400 font-mono">
-            <strong className="text-emerald-400">{filteredEvents.length}</strong> {language === 'fr' ? 'événements affichés' : 'events displayed'}
           </div>
         </div>
 
@@ -754,13 +746,11 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
           {/* 2. MODE D'AFFICHAGE: GRILLE CALENDRIER vs LISTE vs AUJOURD'HUI */}
           <div className="flex items-center gap-3 w-full sm:w-auto">
-            <span className="text-xs font-bold text-slate-300 uppercase tracking-wider hidden sm:inline">
-              {language === 'fr' ? 'Vue :' : 'View:'}
-            </span>
             <div className="bg-slate-950 p-1 sm:p-1.5 rounded-xl border border-slate-800 flex flex-wrap sm:flex-nowrap items-center gap-1 sm:gap-1.5 w-full sm:w-auto">
               <button
                 onClick={() => {
                   setViewMode('today');
+                  setQuickPeriod('today');
                   const currentMonthVal = weekRanges.currentMonthValue;
                   if (availableMonths.some((m) => m.value === currentMonthVal)) {
                     setSelectedMonthValue(currentMonthVal);
@@ -922,19 +912,16 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 })()}
               </span>
               <button
-                onClick={() => setSelectedDay(null)}
+                onClick={() => {
+                  setSelectedDay(null);
+                  if (quickPeriod === 'today') setQuickPeriod('this_week');
+                }}
                 className="hover:text-white"
-                title={language === 'fr' ? 'Afficher tout le mois' : 'Show full month'}
+                title={language === 'fr' ? 'Retirer le filtre du jour' : 'Clear day filter'}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </span>
-            <button
-              onClick={() => setSelectedDay(null)}
-              className="text-[11px] text-slate-400 hover:text-slate-200 underline"
-            >
-              {language === 'fr' ? `Afficher tout le mois (${activeMonthObj.label})` : `Show full month (${activeMonthObj.label})`}
-            </button>
           </div>
         )}
       </div>
@@ -945,11 +932,8 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-2">
             <h3 className="font-bold text-slate-200 text-xs sm:text-sm flex items-center gap-2">
               <CalendarIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{language === 'fr' ? 'Vue Calendrier Mensuel —' : 'Monthly Calendar View —'} {activeMonthObj.label}</span>
+              <span>{activeMonthObj.label}</span>
             </h3>
-            <span className="text-[11px] font-mono text-slate-400">
-              {language === 'fr' ? 'Cliquer sur un jour pour filtrer ses annonces' : 'Click a day to filter its releases'}
-            </span>
           </div>
 
           {/* Days of Week Header */}
@@ -985,9 +969,9 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               return (
                 <button
                   key={cell.dateIso}
+                  type="button"
                   onClick={() => {
-                    setSelectedDay(isSelectedDay ? null : cell.dateIso);
-                    syncForexFactoryFeed(true, false);
+                    setSelectedDay(cell.dateIso);
                   }}
                   className={`min-h-[50px] sm:min-h-[68px] p-1 sm:p-2 rounded-lg border text-left transition-all flex flex-col justify-between relative group min-w-0 ${
                     isSelectedDay

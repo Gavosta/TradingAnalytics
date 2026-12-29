@@ -118,27 +118,46 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Build Android Debug APK
+      - name: Configure permanent Android keystore (if secrets are set)
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > android/app/permanent.jks
+            echo "PERMANENT=true" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_KEYSTORE_PATH=${{ github.workspace }}/android/app/permanent.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "Permanent keystore configured."
+          else
+            echo "PERMANENT=false" >> "$GITHUB_OUTPUT"
+            echo "WARNING: Permanent keystore secrets not found; falling back to temporary debug key."
+          fi
+
+      - name: Build Android APK
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Build Android Release APK (unsigned)
-        working-directory: android
-        run: ./gradlew assembleRelease
-
-      - name: Copy APKs with versioned filenames
+      - name: Copy APK with versioned filename & extract SHA-1
         run: |
           mkdir -p release-assets
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-assets/TradingHub-Android-${{ needs.compute-version.outputs.version_tag }}-debug.apk"
-          if [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "release-assets/TradingHub-Android-${{ needs.compute-version.outputs.version_tag }}-release-unsigned.apk"
-          fi
+          APK_PATH="release-assets/TradingAnalytics-Android-${{ needs.compute-version.outputs.version_tag }}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_PATH"
+          SHA1=$(keytool -printcert -jarfile "$APK_PATH" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}')
+          echo "APK SHA-1: ${SHA1}"
+          echo "${SHA1}" > release-assets/apk-sha1.txt
+          echo "${{ steps.keystore.outputs.PERMANENT }}" > release-assets/apk-signing-mode.txt
 
-      - name: Upload Android APK Artifacts
+      - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v6
         with:
-          name: TradingHub-Android-APK
-          path: release-assets/*.apk
+          name: TradingAnalytics-Android-APK
+          path: release-assets/*
           if-no-files-found: error
 
   build-apple-ios:
@@ -222,13 +241,13 @@ jobs:
           mkdir -p Payload
           rm -rf Payload/App.app
           cp -R App.app Payload/
-          zip -qr "TradingHub-Apple-iOS-${{ needs.compute-version.outputs.version_tag }}-unsigned.ipa" Payload
+          zip -qr "TradingAnalytics-Apple-iOS-${{ needs.compute-version.outputs.version_tag }}-unsigned.ipa" Payload
 
       - name: Upload Apple iOS Unsigned IPA
         uses: actions/upload-artifact@v6
         with:
-          name: TradingHub-Apple-iOS-IPA
-          path: ios/App/build/Build/Products/Release-iphoneos/TradingHub-Apple-iOS-*.ipa
+          name: TradingAnalytics-Apple-iOS-IPA
+          path: ios/App/build/Build/Products/Release-iphoneos/TradingAnalytics-Apple-iOS-*.ipa
           if-no-files-found: error
 
   publish-github-release:
@@ -240,14 +259,14 @@ jobs:
       - name: Download Android APK
         uses: actions/download-artifact@v7
         with:
-          name: TradingHub-Android-APK
+          name: TradingAnalytics-Android-APK
           path: release-files
 
       - name: Download Apple iOS IPA
         if: needs.build-apple-ios.result == 'success'
         uses: actions/download-artifact@v7
         with:
-          name: TradingHub-Apple-iOS-IPA
+          name: TradingAnalytics-Apple-iOS-IPA
           path: release-files
 
       - name: Create Versioned GitHub Release (${{ needs.compute-version.outputs.version_tag }})
@@ -256,9 +275,18 @@ jobs:
         run: |
           TAG="${{ needs.compute-version.outputs.version_tag }}"
           BUILD_NUM="${{ needs.compute-version.outputs.version_code }}"
+          SHA1=$(cat release-files/apk-sha1.txt 2>/dev/null || echo "N/A")
+          SIGN_MODE=$(cat release-files/apk-signing-mode.txt 2>/dev/null || echo "false")
+          rm -f release-files/apk-sha1.txt release-files/apk-signing-mode.txt
+          if [ "$SIGN_MODE" = "true" ]; then
+            SIGN_LABEL="Clé permanente (SHA-1 fixe)"
+          else
+            SIGN_LABEL="Clé debug temporaire (ajoutez les Secrets ANDROID_KEYSTORE_* pour un SHA-1 fixe)"
+          fi
+          NOTES=$(printf "Mise à jour automatique **%s** (Build #%s) depuis le commit \`%s\`.\n\n**Signature APK** : %s\n**Empreinte SHA-1 APK (pour Google Cloud OAuth Android)** : \`%s\`" "$TAG" "$BUILD_NUM" "${{ github.sha }}" "$SIGN_LABEL" "$SHA1")
           gh release create "$TAG" release-files/* \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --latest \
-            --title "TradingHub ${TAG} (Build #${BUILD_NUM})" \
-            --notes "Mise à jour automatique **${TAG}** (Build #${BUILD_NUM}) depuis le commit \`${{ github.sha }}\`."
+            --title "TradingAnalytics ${TAG} (Build #${BUILD_NUM})" \
+            --notes "$NOTES"

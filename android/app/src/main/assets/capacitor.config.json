@@ -1,6 +1,6 @@
 {
 	"appId": "com.tradinganalytics.wealthhub",
-	"appName": "TradingHub",
+	"appName": "TradingAnalytics",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "https",

@@ -15,7 +15,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'Trading Analytics & Wealth Hub',
-          short_name: 'TradingHub',
+          short_name: 'TradingAnalytics',
           description:
             "Plateforme d'analyse boursière, macroéconomie, journal de trading, portefeuille multi-devises et optimisation fiscale.",
           theme_color: '#030712',

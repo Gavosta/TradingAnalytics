@@ -1,11 +1,15 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
   auth,
   driveGoogleProvider,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   User,
+  WEB_OAUTH_CLIENT_ID,
 } from './firebase';
 import { normalizeUserSavedData, UserSavedData } from './userPersistence';
 
@@ -18,6 +22,18 @@ let cachedDriveAccessToken: string | null = null;
 let cachedDriveFileId: string | null = null;
 let cachedFolderId: string | null = null;
 let isAuthorizingDrive = false;
+let isNativeSocialLoginInitialized = false;
+
+async function ensureNativeSocialLoginInitialized(): Promise<void> {
+  if (isNativeSocialLoginInitialized) return;
+  await SocialLogin.initialize({
+    google: {
+      webClientId: WEB_OAUTH_CLIENT_ID,
+      mode: 'online',
+    },
+  });
+  isNativeSocialLoginInitialized = true;
+}
 
 export interface DriveBackupCounts {
   journalEntries: number;
@@ -105,12 +121,46 @@ export function initDriveAuth(
 }
 
 /**
- * Trigger Google Sign-In popup requesting Google Drive `drive.file` access.
+ * Trigger Google Sign-In requesting Google Drive `drive.file` access.
+ * Uses native Android/iOS Credential Manager inside Capacitor APKs and popup on Web/PWA.
  * Must be called from a direct user click/interaction.
  */
 export async function connectGoogleDrive(): Promise<{ user: User; accessToken: string }> {
   try {
     isAuthorizingDrive = true;
+
+    if (Capacitor.isNativePlatform()) {
+      await ensureNativeSocialLoginInitialized();
+      const loginResponse = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          // Do NOT include 'email' or 'profile' on Android (already included by plugin)
+          scopes: [...GOOGLE_DRIVE_SCOPES],
+          filterByAuthorizedAccounts: false,
+        },
+      });
+
+      const res = loginResponse.result;
+      if (res.responseType !== 'online') {
+        throw new Error('Réponse Google inattendue (mode hors ligne).');
+      }
+
+      const idToken = res.idToken;
+      const accessToken = res.accessToken?.token;
+      if (!accessToken) {
+        throw new Error('Impossible de récupérer le jeton d’accès Google Drive sur mobile.');
+      }
+
+      const firebaseCredential = GoogleAuthProvider.credential(idToken || null, accessToken);
+      const userCredential = await signInWithCredential(auth, firebaseCredential);
+
+      cachedDriveAccessToken = accessToken;
+      cachedDriveFileId = null;
+      cachedFolderId = null;
+
+      return { user: userCredential.user, accessToken: cachedDriveAccessToken };
+    }
+
     const result = await signInWithPopup(auth, driveGoogleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -132,6 +182,9 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
 export async function signOutGoogleDrive(): Promise<void> {
   clearDriveAccessToken();
   try {
+    if (Capacitor.isNativePlatform() && isNativeSocialLoginInitialized) {
+      await SocialLogin.logout({ provider: 'google' }).catch(() => {});
+    }
     await signOut(auth);
   } catch (err) {
     console.warn('Google Drive sign-out notice:', err);

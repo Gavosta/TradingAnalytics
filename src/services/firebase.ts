@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   signOut,
   onAuthStateChanged,
   User,
@@ -14,6 +15,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
+export const WEB_OAUTH_CLIENT_ID = firebaseConfig.oAuthClientId;
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 export const driveGoogleProvider = new GoogleAuthProvider();
@@ -23,6 +25,7 @@ driveGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 export {
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   signOut,
   onAuthStateChanged,
 };

@@ -939,8 +939,15 @@ app.get("/api/news", async (req, res) => {
           const tickers = detectNewsTickers(`${title} ${summary}`);
           const displaySource = feed.isAggregator && sourceTag ? sourceTag : feed.source;
 
+          const stableSlug = title
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .slice(0, 48);
+
           return {
-            id: `rss-${lang}-${displaySource.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${idx}-${pubMs}`,
+            id: `rss-${stableSlug}-${Math.floor(pubMs / 60000)}`,
             title,
             url: link,
             time_published: timePublished,

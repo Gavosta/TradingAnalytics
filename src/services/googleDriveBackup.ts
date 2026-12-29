@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
   auth,
@@ -16,13 +16,76 @@ import { normalizeUserSavedData, UserSavedData } from './userPersistence';
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 const BACKUP_FOLDER_NAME = 'TradingAnalytics Backups';
 const BACKUP_FILE_NAME = 'tradinganalytics-backup.json';
+const WEB_TOKEN_STORAGE_KEY = 'trading_app_gdrive_web_token_v1';
+const WEB_TOKEN_TTL_MS = 55 * 60 * 1000; // Google access tokens live ~60 min
 
-// In-memory OAuth access token cache ONLY (never stored in localStorage or sessionStorage)
+interface GoogleDriveAuthPluginInterface {
+  silentAuthorize(options: { scopes: string[] }): Promise<{
+    accessToken: string | null;
+    needsInteractive: boolean;
+    error?: string;
+  }>;
+}
+
+const NativeGoogleDriveAuth = registerPlugin<GoogleDriveAuthPluginInterface>('GoogleDriveAuth');
+
+interface PersistedWebToken {
+  uid: string;
+  token: string;
+  expiresAt: number;
+}
+
+// Active in-memory OAuth access token cache
 let cachedDriveAccessToken: string | null = null;
 let cachedDriveFileId: string | null = null;
 let cachedFolderId: string | null = null;
 let isAuthorizingDrive = false;
 let isNativeSocialLoginInitialized = false;
+let silentRefreshInFlight: Promise<string | null> | null = null;
+
+function saveWebToken(uid: string, token: string): void {
+  if (Capacitor.isNativePlatform()) return;
+  try {
+    const payload: PersistedWebToken = {
+      uid,
+      token,
+      expiresAt: Date.now() + WEB_TOKEN_TTL_MS,
+    };
+    localStorage.setItem(WEB_TOKEN_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadValidWebToken(uid: string): string | null {
+  if (Capacitor.isNativePlatform() || !uid) return null;
+  try {
+    const raw = localStorage.getItem(WEB_TOKEN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedWebToken>;
+    if (
+      parsed.uid === uid &&
+      typeof parsed.token === 'string' &&
+      parsed.token.length > 0 &&
+      typeof parsed.expiresAt === 'number' &&
+      parsed.expiresAt > Date.now() + 30_000
+    ) {
+      return parsed.token;
+    }
+    localStorage.removeItem(WEB_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore parse/storage errors
+  }
+  return null;
+}
+
+function clearWebToken(): void {
+  try {
+    localStorage.removeItem(WEB_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 async function ensureNativeSocialLoginInitialized(): Promise<void> {
   if (isNativeSocialLoginInitialized) return;
@@ -91,33 +154,103 @@ export function isDriveConnected(): boolean {
   return Boolean(cachedDriveAccessToken);
 }
 
-export function clearDriveAccessToken(): void {
+export function clearDriveAccessToken(options?: { keepWebCache?: boolean }): void {
   cachedDriveAccessToken = null;
   cachedDriveFileId = null;
   cachedFolderId = null;
+  if (!options?.keepWebCache) {
+    clearWebToken();
+  }
 }
 
 /**
- * Listen to auth state changes. Requires a live in-memory Google Drive access token;
- * if missing (e.g. after page reload or sign-out), triggers onAuthFailure so the user reconnects.
+ * Attempt to obtain a fresh Google Drive access token silently without any UI prompt.
+ * - On Android (Capacitor): asks Google Play Services AuthorizationClient directly (survives restarts & expirations).
+ * - On Web/PWA: restores the intra-hour cached token belonging to the same Firebase uid.
+ */
+export async function silentRefreshDriveToken(user?: User | null): Promise<string | null> {
+  if (silentRefreshInFlight) return silentRefreshInFlight;
+
+  const targetUser = user || auth.currentUser;
+  if (!targetUser) return null;
+
+  silentRefreshInFlight = (async () => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const res = await NativeGoogleDriveAuth.silentAuthorize({
+          scopes: [...GOOGLE_DRIVE_SCOPES],
+        });
+        if (res?.accessToken) {
+          cachedDriveAccessToken = res.accessToken;
+          return res.accessToken;
+        }
+        return null;
+      }
+
+      const webToken = loadValidWebToken(targetUser.uid);
+      if (webToken) {
+        cachedDriveAccessToken = webToken;
+        return webToken;
+      }
+      return null;
+    } catch (err) {
+      console.warn('Silent Google Drive token refresh failed:', err);
+      return null;
+    } finally {
+      silentRefreshInFlight = null;
+    }
+  })();
+
+  return silentRefreshInFlight;
+}
+
+/**
+ * Persistent Firebase Auth listener: keeps the user signed in whenever Firebase restores
+ * their Google account across app launches, and attempts silent Drive token restoration.
+ * Only invokes onSignedOut when the user is genuinely signed out (never just because a
+ * short-lived Drive access token isn't in memory yet).
+ */
+export function initPersistentDriveAuth(
+  onUserSession: (user: User, accessToken: string | null) => void,
+  onSignedOut: () => void
+): () => void {
+  return onAuthStateChanged(auth, (user: User | null) => {
+    if (user) {
+      if (isAuthorizingDrive) return;
+      if (cachedDriveAccessToken) {
+        onUserSession(user, cachedDriveAccessToken);
+        return;
+      }
+      void silentRefreshDriveToken(user).then((token) => {
+        if (auth.currentUser?.uid !== user.uid) return;
+        onUserSession(user, token);
+      });
+    } else {
+      clearDriveAccessToken();
+      onSignedOut();
+    }
+  });
+}
+
+/**
+ * Legacy helper kept for compatibility.
  */
 export function initDriveAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void
 ): () => void {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedDriveAccessToken) {
-        if (onAuthSuccess) onAuthSuccess(user, cachedDriveAccessToken);
-      } else if (!isAuthorizingDrive) {
-        clearDriveAccessToken();
-        if (onAuthFailure) onAuthFailure();
+  return initPersistentDriveAuth(
+    (user, token) => {
+      if (token) {
+        if (onAuthSuccess) onAuthSuccess(user, token);
+      } else if (onAuthFailure) {
+        onAuthFailure();
       }
-    } else {
-      clearDriveAccessToken();
+    },
+    () => {
       if (onAuthFailure) onAuthFailure();
     }
-  });
+  );
 }
 
 /**
@@ -169,6 +302,7 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
     cachedDriveAccessToken = credential.accessToken;
     cachedDriveFileId = null;
     cachedFolderId = null;
+    saveWebToken(result.user.uid, credential.accessToken);
 
     return { user: result.user, accessToken: cachedDriveAccessToken };
   } finally {
@@ -191,7 +325,14 @@ export async function signOutGoogleDrive(): Promise<void> {
   }
 }
 
-async function driveFetch(url: string, options: RequestInit = {}): Promise<Response> {
+async function driveFetch(
+  url: string,
+  options: RequestInit = {},
+  allowSilentRetry: boolean = true
+): Promise<Response> {
+  if (!cachedDriveAccessToken && allowSilentRetry) {
+    await silentRefreshDriveToken(auth.currentUser);
+  }
   if (!cachedDriveAccessToken) {
     throw new DriveAuthError('Session Google Drive non connectée. Veuillez vous connecter.', 401);
   }
@@ -200,6 +341,12 @@ async function driveFetch(url: string, options: RequestInit = {}): Promise<Respo
   const res = await fetch(url, { ...options, headers });
   if (res.status === 401) {
     clearDriveAccessToken();
+    if (allowSilentRetry) {
+      const refreshedToken = await silentRefreshDriveToken(auth.currentUser);
+      if (refreshedToken) {
+        return driveFetch(url, options, false);
+      }
+    }
     throw new DriveAuthError(
       'Votre session Google Drive a expiré. Veuillez vous reconnecter avec Google.',
       401

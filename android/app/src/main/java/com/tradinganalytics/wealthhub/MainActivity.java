@@ -26,6 +26,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(GoogleDriveAuthPlugin.class);
         super.onCreate(savedInstanceState);
 
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);

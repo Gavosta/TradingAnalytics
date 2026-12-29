@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Sparkles,
   Quote,
@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Calendar,
   Share2,
+  X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -186,21 +187,42 @@ export const WEALTH_QUOTES: WealthQuote[] = [
   },
 ];
 
-export const DailyWealthMindsetCard: React.FC = () => {
+export const getTodayDateKey = (date: Date = new Date()): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+interface DailyWealthMindsetCardProps {
+  onClose?: () => void;
+  dayKey?: string;
+}
+
+export const DailyWealthMindsetCard: React.FC<DailyWealthMindsetCardProps> = ({
+  onClose,
+  dayKey,
+}) => {
   const { language } = useLanguage();
+  const effectiveDayKey = dayKey || getTodayDateKey();
 
   // Calculate day-of-year to determine today's quote deterministically
   const todayIndex = useMemo(() => {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), 0, 0);
-    const diff = now.getTime() - start.getTime();
+    const [year, month, day] = effectiveDayKey.split('-').map(Number);
+    const current = new Date(year, (month || 1) - 1, day || 1);
+    const start = new Date(current.getFullYear(), 0, 0);
+    const diff = current.getTime() - start.getTime();
     const oneDay = 1000 * 60 * 60 * 24;
     const dayOfYear = Math.floor(diff / oneDay);
     return dayOfYear % WEALTH_QUOTES.length;
-  }, []);
+  }, [effectiveDayKey]);
 
   const [currentIndex, setCurrentIndex] = useState<number>(todayIndex);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCurrentIndex(todayIndex);
+  }, [todayIndex]);
 
   const quote = WEALTH_QUOTES[currentIndex] || WEALTH_QUOTES[0];
   const isTodayQuote = currentIndex === todayIndex;
@@ -300,6 +322,18 @@ export const DailyWealthMindsetCard: React.FC = () => {
           >
             {copied ? <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" /> : <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-xs rounded-lg bg-slate-800/90 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 transition-all cursor-pointer"
+              title={language === 'fr' ? 'Fermer' : 'Close'}
+              aria-label={language === 'fr' ? 'Fermer' : 'Close'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -352,6 +386,46 @@ export const DailyWealthMindsetCard: React.FC = () => {
             </p>
           </div>
         </div>
+      </div>
+    </div>
+  );
+};
+
+interface DailyWealthMindsetModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  dayKey: string;
+}
+
+export const DailyWealthMindsetModal: React.FC<DailyWealthMindsetModalProps> = ({
+  isOpen,
+  onClose,
+  dayKey,
+}) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pensée de Riche du Jour"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl shadow-2xl my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <DailyWealthMindsetCard onClose={onClose} dayKey={dayKey} />
       </div>
     </div>
   );

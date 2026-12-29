@@ -11,6 +11,7 @@ import {
   Landmark,
   Bell,
   Download,
+  Lightbulb,
 } from 'lucide-react';
 import { Asset, Timeframe } from '../types';
 import { FeedSourceType } from '../services/unifiedMarketData';
@@ -53,6 +54,8 @@ interface HeaderProps {
   onOpenUpdateModal?: () => void;
   hasAppUpdate?: boolean;
   latestAppTag?: string | null;
+  onOpenDailyMindset?: () => void;
+  hasUnreadDailyMindset?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -90,6 +93,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenUpdateModal,
   hasAppUpdate = false,
   latestAppTag = null,
+  onOpenDailyMindset,
+  hasUnreadDailyMindset = false,
 }) => {
   const { language, setLanguage, t } = useLanguage();
 
@@ -158,6 +163,49 @@ export const Header: React.FC<HeaderProps> = ({
                     ? (language === 'fr' ? 'Actualisation...' : 'Refreshing...')
                     : (language === 'fr' ? 'Actualiser' : 'Refresh')}
                 </span>
+              </button>
+            )}
+
+            {/* Daily Wealth Mindset Lightbulb Button */}
+            {onOpenDailyMindset && (
+              <button
+                type="button"
+                onClick={onOpenDailyMindset}
+                className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-bold transition-all min-h-[36px] min-w-[36px] cursor-pointer ${
+                  hasUnreadDailyMindset
+                    ? 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
+                    : 'border-amber-500/35 bg-amber-500/10 text-amber-300/90 hover:bg-amber-500/20 hover:text-amber-200'
+                }`}
+                title={
+                  hasUnreadDailyMindset
+                    ? language === 'fr'
+                      ? 'Nouvelle Pensée de Riche du jour disponible !'
+                      : 'New daily wealth mindset ready!'
+                    : language === 'fr'
+                    ? 'Pensée de Riche du jour'
+                    : 'Daily wealth mindset'
+                }
+                aria-label={language === 'fr' ? 'Pensée de Riche du jour' : 'Daily wealth mindset'}
+              >
+                {hasUnreadDailyMindset && (
+                  <span
+                    className="absolute inset-0 rounded-lg bg-amber-400/20 animate-pulse pointer-events-none"
+                    aria-hidden="true"
+                  />
+                )}
+                <Lightbulb
+                  className={`relative w-4 h-4 shrink-0 transition-transform ${
+                    hasUnreadDailyMindset
+                      ? 'text-amber-200 fill-amber-300/60 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]'
+                      : 'text-amber-300/90 fill-amber-400/20'
+                  }`}
+                />
+                {hasUnreadDailyMindset && (
+                  <span className="w-2 h-2 rounded-full bg-amber-300 ring-2 ring-slate-900 animate-ping absolute -top-0.5 -right-0.5 pointer-events-none" />
+                )}
+                {hasUnreadDailyMindset && (
+                  <span className="w-2 h-2 rounded-full bg-amber-300 ring-2 ring-slate-900 absolute -top-0.5 -right-0.5 pointer-events-none" />
+                )}
               </button>
             )}
 

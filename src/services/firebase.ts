@@ -1,6 +1,8 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  setPersistence,
+  browserLocalPersistence,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithCredential,
@@ -15,6 +17,9 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
+setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback silently if storage persistence is restricted by the browser environment
+});
 export const WEB_OAUTH_CLIENT_ID = firebaseConfig.oAuthClientId;
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;

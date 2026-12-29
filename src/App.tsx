@@ -18,7 +18,7 @@ import { TradingJournalSection } from './components/TradingJournalSection';
 import { StockPortfolioSection } from './components/StockPortfolioSection';
 import { EconomicDataSection, MacroEvent } from './components/EconomicDataSection';
 import { NewsFeedSection } from './components/NewsFeedSection';
-import { DailyWealthMindsetCard } from './components/DailyWealthMindsetCard';
+import { DailyWealthMindsetModal, getTodayDateKey } from './components/DailyWealthMindsetCard';
 import { MacroBasicsForDummiesCard } from './components/MacroBasicsForDummiesCard';
 import { TaxOptimizationSection } from './components/TaxOptimizationSection';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
@@ -54,11 +54,17 @@ import {
   deleteDriveBackupFile,
   DriveAuthError,
   DriveBackupFileInfo,
-  initDriveAuth,
+  initPersistentDriveAuth,
   loadFromGoogleDrive,
   restoreFromGoogleDrive,
   signOutGoogleDrive,
+  silentRefreshDriveToken,
 } from './services/googleDriveBackup';
+import {
+  clearLocalWorkspaceSnapshot,
+  loadLocalWorkspaceSnapshot,
+  saveLocalWorkspaceSnapshot,
+} from './services/localWorkspaceCache';
 import { useLanguage } from './context/LanguageContext';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { getApiUrl } from './utils/apiConfig';
@@ -126,6 +132,43 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal'>('chart');
   const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [isMindsetModalOpen, setIsMindsetModalOpen] = useState<boolean>(false);
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayDateKey());
+  const [seenMindsetDate, setSeenMindsetDate] = useState<string>(() => {
+    try {
+      return localStorage.getItem('trading_app_mindset_seen_date_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const hasUnreadDailyMindset = seenMindsetDate !== todayDateKey;
+
+  useEffect(() => {
+    const syncDayKey = () => {
+      const nextKey = getTodayDateKey();
+      setTodayDateKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const interval = window.setInterval(syncDayKey, 60_000);
+    window.addEventListener('focus', syncDayKey);
+    document.addEventListener('visibilitychange', syncDayKey);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncDayKey);
+      document.removeEventListener('visibilitychange', syncDayKey);
+    };
+  }, []);
+
+  const handleOpenDailyMindset = useCallback(() => {
+    const currentKey = getTodayDateKey();
+    setTodayDateKey(currentKey);
+    setSeenMindsetDate(currentKey);
+    try {
+      localStorage.setItem('trading_app_mindset_seen_date_v1', currentKey);
+    } catch {
+      // ignore storage errors
+    }
+    setIsMindsetModalOpen(true);
+  }, []);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
 
@@ -409,7 +452,9 @@ export default function App() {
     return JSON.stringify({ ...p, customAssets: assetKey, updatedAt: undefined, createdAt: undefined });
   }, []);
 
-  // Handle 401 session expiry centrally so the user always sees a clear reconnect prompt
+  // Handle Drive token expiry without ever kicking the signed-in user out of the app.
+  // The user stays logged in with their cached workspace, and the Drive icon gently
+  // indicates sync needs reconnection (or auto-recovers silently on Android/resume).
   const handleDriveAuthExpired = useCallback(() => {
     if (driveAutoSaveTimerRef.current) {
       clearTimeout(driveAutoSaveTimerRef.current);
@@ -418,26 +463,33 @@ export default function App() {
     clearDriveAccessToken();
     setDriveConnected(false);
     setDriveStatus('expired');
-    setSyncStatus('error');
-    setNeedsAuth(true);
-    setAuthNotice(
+    setSyncStatus('local');
+    setDriveError(
       language === 'fr'
-        ? 'Votre session Google Drive a expiré. Veuillez vous reconnecter avec Google pour continuer.'
-        : 'Your Google Drive session expired. Please sign in with Google to continue.'
+        ? 'Synchronisation Google Drive en pause. Appuyez pour rafraîchir la connexion.'
+        : 'Google Drive sync paused. Tap to refresh connection.'
     );
   }, [language]);
 
-  // Write payload directly to Google Drive (sole cloud database)
+  // Write payload directly to Google Drive (primary cloud database) and mirror to local IndexedDB cache
   const savePayloadToDrive = useCallback(
     async (payload: UserSavedData, serialized?: string): Promise<boolean> => {
       const key = serialized ?? serializeSyncPayload(payload);
+      const uid = currentUser?.uid || 'gdrive';
       setDriveError(null);
       setSyncError(null);
       setDriveStatus('saving');
       setSyncStatus('syncing');
+      void saveLocalWorkspaceSnapshot({
+        uid,
+        data: { ...payload, userId: uid },
+        savedAt: new Date().toISOString(),
+        driveFileId: driveFileInfo?.fileId,
+        driveModifiedTime: driveLastBackupAt?.toISOString(),
+      });
       try {
         const { fileInfo } = await backupToGoogleDrive(
-          { ...payload, userId: currentUser?.uid || 'gdrive' },
+          { ...payload, userId: uid },
           currentUser?.email
         );
         const now = new Date(fileInfo.modifiedTime || Date.now());
@@ -448,6 +500,13 @@ export default function App() {
         setLastSyncedAt(now);
         setDriveStatus('saved');
         setSyncStatus('synced');
+        void saveLocalWorkspaceSnapshot({
+          uid,
+          data: { ...payload, userId: uid },
+          savedAt: now.toISOString(),
+          driveFileId: fileInfo.fileId,
+          driveModifiedTime: fileInfo.modifiedTime,
+        });
         return true;
       } catch (err: any) {
         if (err instanceof DriveAuthError || err?.status === 401) {
@@ -462,7 +521,7 @@ export default function App() {
         return false;
       }
     },
-    [currentUser?.uid, currentUser?.email, serializeSyncPayload, handleDriveAuthExpired]
+    [currentUser?.uid, currentUser?.email, driveFileInfo?.fileId, driveLastBackupAt, serializeSyncPayload, handleDriveAuthExpired]
   );
 
   // Explicit sync/flush helper triggered on add/edit/delete/import actions
@@ -471,6 +530,16 @@ export default function App() {
       const payload = buildSyncPayload(overrides);
       const serialized = serializeSyncPayload(payload);
       lastSavedDataRef.current = serialized;
+
+      if (currentUser?.uid) {
+        void saveLocalWorkspaceSnapshot({
+          uid: currentUser.uid,
+          data: { ...payload, userId: currentUser.uid },
+          savedAt: new Date().toISOString(),
+          driveFileId: driveFileInfo?.fileId,
+          driveModifiedTime: driveLastBackupAt?.toISOString(),
+        });
+      }
 
       if (!driveConnected) return;
 
@@ -489,7 +558,7 @@ export default function App() {
         }, 1200);
       }
     },
-    [driveConnected, driveAutoBackup, buildSyncPayload, serializeSyncPayload, savePayloadToDrive]
+    [currentUser?.uid, driveFileInfo?.fileId, driveLastBackupAt, driveConnected, driveAutoBackup, buildSyncPayload, serializeSyncPayload, savePayloadToDrive]
   );
 
   // Keep minimal UI language preference in localStorage solely for the sign-in screen
@@ -629,16 +698,103 @@ export default function App() {
     isDriveDataLoadedRef.current = false;
   }, [currentYearMonth]);
 
-  // Monitor auth state strictly requiring an active in-memory Google Drive access token
+  // Keep latest callbacks in refs so the persistent auth listener stays subscribed cleanly
+  const applyCloudDataRef = useRef(applyCloudDataToState);
+  const buildSyncPayloadRef = useRef(buildSyncPayload);
+  const serializeSyncPayloadRef = useRef(serializeSyncPayload);
+  const handleDriveAuthExpiredRef = useRef(handleDriveAuthExpired);
   useEffect(() => {
-    const unsub = initDriveAuth(
-      (signedInUser) => {
+    applyCloudDataRef.current = applyCloudDataToState;
+    buildSyncPayloadRef.current = buildSyncPayload;
+    serializeSyncPayloadRef.current = serializeSyncPayload;
+    handleDriveAuthExpiredRef.current = handleDriveAuthExpired;
+  }, [applyCloudDataToState, buildSyncPayload, serializeSyncPayload, handleDriveAuthExpired]);
+
+  const silentlyHydrateDriveData = useCallback(async (uid: string) => {
+    setDriveStatus('restoring');
+    setSyncStatus('syncing');
+    try {
+      const { payload, fileInfo } = await loadFromGoogleDrive();
+      setDriveFileInfo(fileInfo);
+
+      if (payload?.data) {
+        applyCloudDataRef.current(payload.data, true);
+        const syncedDate = new Date(fileInfo?.modifiedTime || payload.backedUpAt || Date.now());
+        setDriveLastBackupAt(syncedDate);
+        setLastSyncedAt(syncedDate);
+        setDriveStatus('saved');
+        setSyncStatus('synced');
+        void saveLocalWorkspaceSnapshot({
+          uid,
+          data: payload.data,
+          savedAt: syncedDate.toISOString(),
+          driveFileId: fileInfo?.fileId,
+          driveModifiedTime: fileInfo?.modifiedTime,
+        });
+      } else {
+        const baseline = serializeSyncPayloadRef.current(buildSyncPayloadRef.current());
+        lastSavedDataRef.current = baseline;
+        lastDriveSerializedRef.current = baseline;
+        setDriveStatus('idle');
+        setSyncStatus('idle');
+      }
+      isDriveDataLoadedRef.current = true;
+      window.dispatchEvent(new CustomEvent('account_connected_refresh'));
+    } catch (err: any) {
+      if (err instanceof DriveAuthError || err?.status === 401) {
+        handleDriveAuthExpiredRef.current();
+      } else {
+        setDriveStatus('error');
+        setSyncStatus('local');
+        setDriveError(err?.message || 'Erreur lors de la synchronisation Google Drive.');
+      }
+    }
+  }, []);
+
+  // Persistent Google session: once signed in, stay signed in across every app launch.
+  // Restores local IndexedDB snapshot instantly, silently refreshes the Drive token
+  // (via Play Services on Android), and syncs Drive in the background without showing the login gate.
+  useEffect(() => {
+    let active = true;
+    const unsub = initPersistentDriveAuth(
+      (signedInUser, accessToken) => {
+        if (!active) return;
         setCurrentUser(signedInUser);
-        setDriveConnected(true);
         setNeedsAuth(false);
-        setIsCheckingAuth(false);
+        setAuthNotice(null);
+
+        void (async () => {
+          const cached = await loadLocalWorkspaceSnapshot(signedInUser.uid);
+          if (!active) return;
+          if (cached?.data) {
+            applyCloudDataRef.current(cached.data, true);
+            if (cached.driveFileId) {
+              setDriveFileInfo({
+                fileId: cached.driveFileId,
+                name: 'tradinganalytics-backup.json',
+                modifiedTime: cached.driveModifiedTime,
+              });
+            }
+            const cachedDate = new Date(cached.driveModifiedTime || cached.savedAt || Date.now());
+            setDriveLastBackupAt(cachedDate);
+            setLastSyncedAt(cachedDate);
+            isDriveDataLoadedRef.current = true;
+          }
+          setIsCheckingAuth(false);
+
+          if (accessToken) {
+            setDriveConnected(true);
+            await silentlyHydrateDriveData(signedInUser.uid);
+          } else {
+            setDriveConnected(false);
+            setDriveStatus(cached?.data ? 'expired' : 'idle');
+            setSyncStatus('local');
+            isDriveDataLoadedRef.current = true;
+          }
+        })();
       },
       () => {
+        if (!active) return;
         setCurrentUser(null);
         setDriveConnected(false);
         setDriveStatus('idle');
@@ -651,8 +807,35 @@ export default function App() {
         }
       }
     );
-    return unsub;
-  }, []);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [silentlyHydrateDriveData]);
+
+  // Auto-reconnect Google Drive silently when app resumes or comes back online
+  useEffect(() => {
+    if (!currentUser || driveConnected) return;
+    let cancelled = false;
+    const tryReconnect = () => {
+      if (document.visibilityState === 'hidden') return;
+      void silentRefreshDriveToken(currentUser).then((token) => {
+        if (cancelled || !token) return;
+        setDriveConnected(true);
+        setDriveError(null);
+        void silentlyHydrateDriveData(currentUser.uid);
+      });
+    };
+    window.addEventListener('online', tryReconnect);
+    window.addEventListener('focus', tryReconnect);
+    document.addEventListener('visibilitychange', tryReconnect);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', tryReconnect);
+      window.removeEventListener('focus', tryReconnect);
+      document.removeEventListener('visibilitychange', tryReconnect);
+    };
+  }, [currentUser, driveConnected, silentlyHydrateDriveData]);
 
   const currentBackupCounts = useMemo(
     () => computeBackupCounts(buildSyncPayload()),
@@ -688,6 +871,13 @@ export default function App() {
         setLastSyncedAt(syncedDate);
         setDriveStatus('saved');
         setSyncStatus('synced');
+        void saveLocalWorkspaceSnapshot({
+          uid: user.uid,
+          data: payload.data,
+          savedAt: syncedDate.toISOString(),
+          driveFileId: fileInfo?.fileId,
+          driveModifiedTime: fileInfo?.modifiedTime,
+        });
       } else {
         // First-time user: real empty workspace ready; file will be created on first change or manual save
         const baseline = serializeSyncPayload(buildSyncPayload());
@@ -720,9 +910,11 @@ export default function App() {
               : `Unauthorized domain in Firebase Auth (${window.location.hostname}). Add it in Firebase Console → Authentication → Settings → Authorized domains.`
             : err?.message || 'Impossible de connecter Google Drive.';
         setDriveError(msg);
-        setAuthNotice(msg);
         setDriveStatus('error');
-        setNeedsAuth(true);
+        if (!currentUser) {
+          setAuthNotice(msg);
+          setNeedsAuth(true);
+        }
       }
     } finally {
       setIsSigningIn(false);
@@ -804,7 +996,9 @@ export default function App() {
       clearTimeout(driveAutoSaveTimerRef.current);
       driveAutoSaveTimerRef.current = null;
     }
+    const uidToClear = currentUser?.uid;
     await signOutGoogleDrive();
+    await clearLocalWorkspaceSnapshot(uidToClear);
     resetWorkspaceState();
     setCurrentUser(null);
     setDriveConnected(false);
@@ -814,15 +1008,28 @@ export default function App() {
     setSyncError(null);
     setAuthNotice(null);
     setNeedsAuth(true);
-  }, [resetWorkspaceState]);
+  }, [currentUser?.uid, resetWorkspaceState]);
 
   // Automatic debounced Google Drive save on every change (settings, filters, checklists, trades, etc.)
   useEffect(() => {
-    if (!driveConnected || !driveAutoBackup || !isDriveDataLoadedRef.current) return;
+    if (!currentUser || !isDriveDataLoadedRef.current) return;
     const payload = buildSyncPayload();
     const serialized = serializeSyncPayload(payload);
 
     if (serialized === lastDriveSerializedRef.current) return;
+
+    if (!driveConnected || !driveAutoBackup) {
+      if (serialized === lastSavedDataRef.current) return;
+      lastSavedDataRef.current = serialized;
+      void saveLocalWorkspaceSnapshot({
+        uid: currentUser.uid,
+        data: { ...payload, userId: currentUser.uid },
+        savedAt: new Date().toISOString(),
+        driveFileId: driveFileInfo?.fileId,
+        driveModifiedTime: driveLastBackupAt?.toISOString(),
+      });
+      return;
+    }
 
     if (driveAutoSaveTimerRef.current) {
       clearTimeout(driveAutoSaveTimerRef.current);
@@ -837,7 +1044,7 @@ export default function App() {
         clearTimeout(driveAutoSaveTimerRef.current);
       }
     };
-  }, [driveConnected, driveAutoBackup, buildSyncPayload, serializeSyncPayload, savePayloadToDrive]);
+  }, [currentUser, driveFileInfo?.fileId, driveLastBackupAt, driveConnected, driveAutoBackup, buildSyncPayload, serializeSyncPayload, savePayloadToDrive]);
 
   const handleAddShortcutSymbol = (sym: string) => {
     if (!shortcutSymbols.includes(sym)) {
@@ -1472,6 +1679,8 @@ export default function App() {
         onOpenUpdateModal={handleOpenUpdateModal}
         hasAppUpdate={Boolean(updateInfo?.hasUpdate)}
         latestAppTag={updateInfo?.latestTag || null}
+        onOpenDailyMindset={handleOpenDailyMindset}
+        hasUnreadDailyMindset={hasUnreadDailyMindset}
       />
 
       {/* Main Container */}
@@ -1500,9 +1709,6 @@ export default function App() {
                 handleRefreshAll();
               }}
             />
-
-            {/* Pensée de Riche & Mindset du Jour */}
-            <DailyWealthMindsetCard />
 
             {/* Les Bases pour les Nuls (CPI = Inflation, Taux, USD, XAU, S&P 500) */}
             <MacroBasicsForDummiesCard />
@@ -1624,6 +1830,11 @@ export default function App() {
         updateInfo={updateInfo}
         isChecking={isCheckingUpdate}
         onCheckNow={() => handleCheckForAppUpdate(false)}
+      />
+      <DailyWealthMindsetModal
+        isOpen={isMindsetModalOpen}
+        onClose={() => setIsMindsetModalOpen(false)}
+        dayKey={todayDateKey}
       />
       <OfflineIndicator />
     </div>

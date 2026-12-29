@@ -12,7 +12,6 @@ import {
   Clock,
   Radio,
   X,
-  Plus,
   Tag,
   Layers,
   Flame,
@@ -459,7 +458,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   const [newsList, setNewsList] = useState<NewsItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [customTickerInput, setCustomTickerInput] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('TOUT');
   const [feedLangScope, setFeedLangScope] = useState<'all' | 'fr' | 'en'>(() => {
@@ -629,16 +627,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
   const removeTicker = (sym: string) => {
     setSelectedTickers(selectedTickers.filter((t) => t !== sym));
-  };
-
-  const handleAddCustomTicker = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customTickerInput.trim()) return;
-    const clean = customTickerInput.trim().toUpperCase();
-    if (!selectedTickers.includes(clean)) {
-      setSelectedTickers([...selectedTickers, clean]);
-    }
-    setCustomTickerInput('');
   };
 
   // Search filtered market instruments matching searchQuery
@@ -920,24 +908,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                 </div>
               );
             })}
-
-            {/* Custom Ticker Input Form */}
-            <form onSubmit={handleAddCustomTicker} className="flex items-center gap-1.5 w-full sm:w-auto">
-              <input
-                type="text"
-                placeholder={language === 'fr' ? "Ajouter symbole (ex: TSLA)..." : "Add symbol (e.g. TSLA)..."}
-                value={customTickerInput}
-                onChange={(e) => setCustomTickerInput(e.target.value)}
-                className="bg-slate-950 border border-slate-800 focus:border-cyan-500 text-slate-100 text-xs rounded-lg px-2.5 py-1.5 flex-1 min-w-0 sm:w-36 sm:flex-initial focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1 shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{language === 'fr' ? "Ajouter" : "Add"}</span>
-              </button>
-            </form>
           </div>
         </div>
 

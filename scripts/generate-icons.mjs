@@ -234,6 +234,5 @@ fs.writeFileSync(path.join(outDir, 'pwa-512x512.png'), renderIcon(512, { maskabl
 fs.writeFileSync(path.join(outDir, 'pwa-192x192.png'), renderIcon(192, { maskable: false, rounded: true }));
 fs.writeFileSync(path.join(outDir, 'pwa-maskable-512x512.png'), renderIcon(512, { maskable: true, rounded: false }));
 fs.writeFileSync(path.join(outDir, 'apple-touch-icon.png'), renderIcon(180, { maskable: false, rounded: false }));
-fs.writeFileSync(path.join(outDir, 'icon-1024.png'), renderIcon(1024, { maskable: false, rounded: false }));
 
 console.log('Generated PNG icons in public/ successfully.');

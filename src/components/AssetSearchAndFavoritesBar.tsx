@@ -462,22 +462,6 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
             )}
           </div>
 
-          {/* Quick Category Tabs for rapid switching */}
-          <div className="flex items-center gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 overflow-x-auto no-scrollbar shrink-0">
-            {categories.map((cat) => (
-              <button
-                key={cat.key}
-                onClick={() => setSelectedCategory(cat.key)}
-                className={`text-xs px-3 py-1.5 rounded-lg font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  selectedCategory === cat.key
-                    ? 'bg-slate-800 text-slate-100 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {language === 'fr' ? cat.labelFr : cat.labelEn}
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Favorites Watchlist Section (Hairline separated inside unified panel) */}

@@ -12,6 +12,7 @@ import {
   Bell,
   Download,
   Lightbulb,
+  GraduationCap,
 } from 'lucide-react';
 import { Asset, Timeframe } from '../types';
 import { FeedSourceType } from '../services/unifiedMarketData';
@@ -37,8 +38,8 @@ interface HeaderProps {
   currentUser?: any;
   lastSyncedAt?: Date | null;
   syncStatus?: 'idle' | 'syncing' | 'synced' | 'local' | 'error';
-  activeTab: 'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal';
-  onChangeTab: (tab: 'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal') => void;
+  activeTab: 'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal' | 'basics';
+  onChangeTab: (tab: 'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal' | 'basics') => void;
   shortcutSymbols?: string[];
   onAddShortcutSymbol?: (symbol: string) => void;
   onRemoveShortcutSymbol?: (symbol: string) => void;
@@ -341,6 +342,7 @@ export const Header: React.FC<HeaderProps> = ({
             { id: 'journal' as const, icon: BookOpen, label: language === 'fr' ? 'Journal' : 'Journal' },
             { id: 'portfolio' as const, icon: Briefcase, label: language === 'fr' ? 'Portefeuille' : 'Portfolio' },
             { id: 'fiscal' as const, icon: Landmark, label: language === 'fr' ? 'Optimisation Fiscale' : 'Tax Optimization' },
+            { id: 'basics' as const, icon: GraduationCap, label: language === 'fr' ? 'Pour les Nuls' : 'Basics' },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -368,7 +370,7 @@ export const Header: React.FC<HeaderProps> = ({
         aria-label={language === 'fr' ? 'Navigation principale mobile' : 'Mobile primary navigation'}
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur-lg border-t border-slate-800 px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))]"
       >
-        <div className="grid grid-cols-6 gap-0.5 max-w-lg mx-auto">
+        <div className="grid grid-cols-7 gap-0.5 max-w-lg mx-auto">
           {[
             { id: 'chart' as const, icon: LayoutDashboard, label: language === 'fr' ? 'Marchés' : 'Markets' },
             { id: 'news' as const, icon: Newspaper, label: language === 'fr' ? 'Actus' : 'News' },
@@ -376,6 +378,7 @@ export const Header: React.FC<HeaderProps> = ({
             { id: 'journal' as const, icon: BookOpen, label: 'Journal' },
             { id: 'portfolio' as const, icon: Briefcase, label: language === 'fr' ? 'Portef.' : 'Portf.' },
             { id: 'fiscal' as const, icon: Landmark, label: language === 'fr' ? 'Fiscal' : 'Tax' },
+            { id: 'basics' as const, icon: GraduationCap, label: language === 'fr' ? 'Nuls' : 'Basics' },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;

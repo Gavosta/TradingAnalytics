@@ -313,10 +313,18 @@ export function evaluateMarketDecision(
       checklist: [],
       geopoliticalFactors: [],
       marketSentiment: {
-        fearGreedIndex: liveFearGreed?.value ?? 50,
-        fearGreedLabel: liveFearGreed?.classification || (isFr ? 'Neutre' : 'Neutral'),
-        fearGreedSource: liveFearGreed ? 'live' : 'estimated',
-        fearGreedSourceName: liveFearGreed?.source,
+        fearGreedIndex: asset?.category === 'crypto' && liveFearGreed ? liveFearGreed.value : 50,
+        fearGreedLabel:
+          asset?.category === 'crypto' && liveFearGreed
+            ? liveFearGreed.classification
+            : isFr
+            ? 'Neutre (Estimé)'
+            : 'Neutral (Estimated)',
+        fearGreedSource: asset?.category === 'crypto' && liveFearGreed ? 'live' : 'estimated',
+        fearGreedSourceName:
+          asset?.category === 'crypto' && liveFearGreed
+            ? liveFearGreed.source
+            : asset?.symbol,
         longShortRatio: 1.0,
         retailBias: 'NEUTRAL',
         institutionalBias: 'NEUTRAL',
@@ -693,6 +701,7 @@ export function evaluateMarketDecision(
         impact,
         severity,
         description: `${sourceMeta} — ${eventTypeLabel} : ${impactExplanation}`,
+        url: item.url,
       });
     }
   }
@@ -752,47 +761,56 @@ export function evaluateMarketDecision(
     return `${cls || (val <= 45 ? 'Fear' : val >= 55 ? 'Greed' : 'Neutral')} (Live)`;
   };
 
-  let sentimentScore = 50;
-  let fearGreedIndex = 50;
-  let fearGreedLabel = isFr ? 'Neutre (Estimé)' : 'Neutral (Estimated)';
+  // Continuous asset-specific sentiment derived from technicals, RSI, and 24h momentum
+  const change24hVal = Number.isFinite(asset?.change24h) ? asset.change24h : 0;
+  const momentumScale = isCrypto ? 3.5 : 8.5; // Forex/metals move smaller % than crypto
+  const sentimentMomentumScore = Math.max(5, Math.min(95, 50 + change24hVal * momentumScale));
+  const rawAssetSentiment = Math.round(
+    technicalScore * 0.5 + currentRSI * 0.35 + sentimentMomentumScore * 0.15
+  );
+  let sentimentScore = Math.max(5, Math.min(95, rawAssetSentiment));
+  let fearGreedIndex = sentimentScore;
+  let fearGreedLabel = isFr
+    ? fearGreedIndex <= 25
+      ? 'Peur Extrême (Estimé)'
+      : fearGreedIndex <= 45
+      ? 'Peur du Marché (Estimé)'
+      : fearGreedIndex >= 75
+      ? 'Avidité Extrême (Estimé)'
+      : fearGreedIndex >= 55
+      ? 'Avidité Modérée (Estimé)'
+      : 'Neutre (Estimé)'
+    : fearGreedIndex <= 25
+    ? 'Extreme Fear (Estimated)'
+    : fearGreedIndex <= 45
+    ? 'Market Fear (Estimated)'
+    : fearGreedIndex >= 75
+    ? 'Extreme Greed (Estimated)'
+    : fearGreedIndex >= 55
+    ? 'Moderate Greed (Estimated)'
+    : 'Neutral (Estimated)';
   let fearGreedSource: 'live' | 'estimated' = 'estimated';
-  let fearGreedSourceName: string | undefined;
-  let longShortRatio = 1.0;
+  let fearGreedSourceName: string | undefined = asset?.symbol
+    ? `${isFr ? 'Technique' : 'Technical'} · ${asset.symbol}`
+    : undefined;
 
-  if (technicalScore > 65) {
-    fearGreedIndex = 72;
-    fearGreedLabel = isFr ? 'Avidité Forte (Estimé)' : 'Strong Greed (Estimated)';
-    longShortRatio = 1.85;
-    sentimentScore = 76;
-  } else if (technicalScore >= 55) {
-    fearGreedIndex = 62;
-    fearGreedLabel = isFr ? 'Avidité Modérée (Estimé)' : 'Moderate Greed (Estimated)';
-    longShortRatio = 1.45;
-    sentimentScore = 64;
-  } else if (technicalScore < 40) {
-    fearGreedIndex = 32;
-    fearGreedLabel = isFr ? 'Peur du Marché (Estimé)' : 'Market Fear (Estimated)';
-    longShortRatio = 0.72;
-    sentimentScore = 34;
-  } else {
-    fearGreedIndex = 50;
-    fearGreedLabel = isFr ? 'Neutre (Estimé)' : 'Neutral (Estimated)';
-    longShortRatio = 1.05;
-    sentimentScore = 50;
-  }
-
-  if (liveFearGreed && Number.isFinite(liveFearGreed.value)) {
+  // Alternative.me Fear & Greed Index is strictly a CRYPTO sentiment index
+  if (isCrypto && liveFearGreed && Number.isFinite(liveFearGreed.value)) {
     fearGreedIndex = Math.max(0, Math.min(100, Math.round(liveFearGreed.value)));
     fearGreedLabel = translateFearGreed(liveFearGreed.classification, fearGreedIndex);
     fearGreedSource = 'live';
     fearGreedSourceName = liveFearGreed.source;
-    // Blend live global sentiment with technical positioning for balanced pillar score
+    // Blend live global crypto sentiment with asset-specific technical positioning
     sentimentScore = Math.round(fearGreedIndex * 0.65 + sentimentScore * 0.35);
-    // Keep L/S ratio coherent with sentiment & technicals
-    if (fearGreedIndex >= 65) longShortRatio = Number((1.4 + (fearGreedIndex - 65) * 0.02).toFixed(2));
-    else if (fearGreedIndex <= 35) longShortRatio = Number((0.65 + fearGreedIndex * 0.008).toFixed(2));
-    else longShortRatio = Number((0.85 + ((fearGreedIndex - 35) / 30) * 0.55).toFixed(2));
   }
+
+  // Coherent Long/Short ratio derived from the active asset's sentiment
+  const longShortRatio =
+    fearGreedIndex >= 65
+      ? Number((1.35 + (fearGreedIndex - 65) * 0.025).toFixed(2))
+      : fearGreedIndex <= 35
+      ? Number((0.55 + fearGreedIndex * 0.01).toFixed(2))
+      : Number((0.88 + ((fearGreedIndex - 35) / 30) * 0.48).toFixed(2));
 
   const retailBiasVal: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = longShortRatio > 1.2 ? 'BULLISH' : longShortRatio < 0.9 ? 'BEARISH' : 'NEUTRAL';
   const instBiasVal: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = technicalScore >= 55 ? 'BULLISH' : technicalScore <= 42 ? 'BEARISH' : 'NEUTRAL';

@@ -215,12 +215,23 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
           )}
 
           {/* Status messages */}
-          {driveError && (
-            <div className="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-              <span>{driveError}</span>
-            </div>
-          )}
+          {driveError &&
+            (!isConnected ? (
+              <button
+                type="button"
+                onClick={handleConnectClick}
+                disabled={isBusy}
+                className="w-full text-left p-3 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-start gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <span>{driveError}</span>
+              </button>
+            ) : (
+              <div className="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <span>{driveError}</span>
+              </div>
+            ))}
 
           {localSuccess && (
             <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs flex items-start gap-2">

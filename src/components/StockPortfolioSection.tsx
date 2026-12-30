@@ -581,16 +581,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                   <h2 className="text-lg sm:text-2xl font-black text-slate-100 flex items-center gap-2">
                     <span>{t('portfolio.title', 'Portefeuille d\'Actifs & Multi-Devises')}</span>
                   </h2>
-                  <span className="text-xs font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 px-2.5 py-0.5 rounded-full shadow-sm">
-                    {activePortfolio.length} {t('portfolio.positions', 'Positions')}
-                  </span>
-                  <span className="text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 px-2 py-0.5 rounded-full">
-                    13 Devises Globales
-                  </span>
                 </div>
-                <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                  {t('portfolio.subtitle', 'Suivi global des Actions, Cryptos, Indices & Matières premières avec valorisation instantanée en USD, EUR, CAD, GBP, JPY, CHF, AUD, NZD, SEK, NOK, INR, BRL, HKD.')}
-                </p>
               </div>
             </div>
           </div>

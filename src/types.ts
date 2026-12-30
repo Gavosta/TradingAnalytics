@@ -102,6 +102,7 @@ export interface GeopoliticalFactor {
   impact: 'HAUSSIER' | 'BAISSIER' | 'NEUTRE';
   severity: 'ÉLEVÉ' | 'MODÉRÉ' | 'FAIBLE';
   description: string;
+  url?: string;
 }
 
 export interface FearGreedLiveData {

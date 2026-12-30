@@ -10,7 +10,6 @@ import {
   StockPortfolioItem,
   NewsItem,
   FearGreedLiveData,
-  PriceAlert,
 } from './types';
 import { INITIAL_ASSETS } from './utils/marketData';
 import { evaluateMarketDecision } from './utils/technicalIndicators';
@@ -18,7 +17,6 @@ import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
 import type { MacroEvent } from './components/EconomicDataSection';
 import { DailyWealthMindsetModal, getTodayDateKey } from './components/DailyWealthMindsetCard';
-import { MacroBasicsForDummiesCard } from './components/MacroBasicsForDummiesCard';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
 import { NotificationsModal } from './components/NotificationsModal';
 import {
@@ -31,12 +29,11 @@ import {
   requestExactAlarmPermission,
   requestNotificationPermission,
   saveNotificationPrefs,
-  sendPriceAlertNotification,
   sendTestNotification,
   syncBackgroundNewsConfig,
   syncMacroNotifications,
 } from './services/notificationsService';
-import { TrendingUp, TrendingDown, Activity, Globe, Zap, BellRing, X } from 'lucide-react';
+import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
 
 // Code-split heavy tabs and optional tool modals so the initial mobile bundle stays lean
 const TradingJournalSection = lazy(() =>
@@ -54,14 +51,8 @@ const NewsFeedSection = lazy(() =>
 const TaxOptimizationSection = lazy(() =>
   import('./components/TaxOptimizationSection').then((m) => ({ default: m.TaxOptimizationSection }))
 );
-const LotSizeCalculatorModal = lazy(() =>
-  import('./components/LotSizeCalculatorModal').then((m) => ({ default: m.LotSizeCalculatorModal }))
-);
-const AiCopilotModal = lazy(() =>
-  import('./components/AiCopilotModal').then((m) => ({ default: m.AiCopilotModal }))
-);
-const PriceAlertsModal = lazy(() =>
-  import('./components/PriceAlertsModal').then((m) => ({ default: m.PriceAlertsModal }))
+const MacroBasicsForDummiesCard = lazy(() =>
+  import('./components/MacroBasicsForDummiesCard').then((m) => ({ default: m.MacroBasicsForDummiesCard }))
 );
 
 const TabLoadingFallback: React.FC = () => (
@@ -69,8 +60,6 @@ const TabLoadingFallback: React.FC = () => (
     <div className="w-7 h-7 rounded-full border-2 border-cyan-500/25 border-t-cyan-400 animate-spin" />
   </div>
 );
-
-const PRICE_ALERTS_STORAGE_KEY = 'trading_app_price_alerts_v1';
 import { fetchUnifiedCandles, fetchPublicQuotes, FeedSourceType } from './services/unifiedMarketData';
 import {
   fetchBinance24hTickers,
@@ -166,30 +155,11 @@ export default function App() {
   const [indicators, setIndicators] = useState<TechnicalIndicatorsConfig>(DEFAULT_INDICATORS);
 
   // UI Tabs & Modals
-  const [activeTab, setActiveTab] = useState<'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal'>('chart');
+  const [activeTab, setActiveTab] = useState<'chart' | 'news' | 'macro' | 'journal' | 'portfolio' | 'fiscal' | 'basics'>('chart');
   const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [isMindsetModalOpen, setIsMindsetModalOpen] = useState<boolean>(false);
-  const [isLotCalcOpen, setIsLotCalcOpen] = useState<boolean>(false);
-  const [lotCalcPreset, setLotCalcPreset] = useState<{
-    entry?: number;
-    sl?: number;
-    tp?: number;
-    direction?: 'BUY' | 'SELL';
-  }>({});
-  const [isAiCopilotOpen, setIsAiCopilotOpen] = useState<boolean>(false);
-  const [isPriceAlertsOpen, setIsPriceAlertsOpen] = useState<boolean>(false);
   const [liveFearGreed, setLiveFearGreed] = useState<FearGreedLiveData | null>(null);
-  const [priceAlerts, setPriceAlerts] = useState<PriceAlert[]>(() => {
-    try {
-      const raw = localStorage.getItem(PRICE_ALERTS_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
-  const [alertToast, setAlertToast] = useState<string | null>(null);
   const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayDateKey());
   const [seenMindsetDate, setSeenMindsetDate] = useState<string>(() => {
     try {
@@ -709,7 +679,7 @@ export default function App() {
       if (savedData.timeframe) setTimeframe(savedData.timeframe as any);
       if (savedData.feedSource) setFeedSource(savedData.feedSource as any);
       if (savedData.indicators && typeof savedData.indicators === 'object') setIndicators(savedData.indicators);
-      if (savedData.macroViewMode) setMacroViewMode(savedData.macroViewMode as any);
+      if (savedData.macroViewMode) setMacroViewMode('grid');
       if (Array.isArray(savedData.macroImpacts)) setMacroImpacts(savedData.macroImpacts as any);
       if (Array.isArray(savedData.macroCurrencies)) setMacroCurrencies(savedData.macroCurrencies);
       if (savedData.macroSelectedMonth) setMacroSelectedMonth(savedData.macroSelectedMonth);
@@ -959,7 +929,7 @@ export default function App() {
       }
       isDriveDataLoadedRef.current = false;
 
-      const { user } = await connectGoogleDrive();
+      const { user } = await connectGoogleDrive({ forceConsent: true });
       setCurrentUser(user);
       setNeedsAuth(false);
       setIsCheckingAuth(false);
@@ -1002,7 +972,18 @@ export default function App() {
       window.dispatchEvent(new CustomEvent('account_connected_refresh'));
     } catch (err: any) {
       if (err instanceof DriveAuthError || err?.status === 401) {
-        handleDriveAuthExpired();
+        if (err instanceof DriveAuthError && (err.reason === 'scope_missing' || err.status === 403)) {
+          clearDriveAccessToken();
+          setDriveConnected(false);
+          setDriveStatus('expired');
+          setSyncStatus('local');
+          setDriveError(err.message);
+        } else {
+          handleDriveAuthExpired();
+          if (err?.message) {
+            setDriveError(err.message);
+          }
+        }
       } else {
         const msg =
           err?.code === 'auth/popup-closed-by-user'
@@ -1041,6 +1022,12 @@ export default function App() {
 
   const handleManualUserSync = useCallback(async (): Promise<SyncResult | void> => {
     if (!driveConnected) {
+      const recovered = await silentRefreshDriveToken(currentUser);
+      if (recovered && currentUser?.uid) {
+        setDriveError(null);
+        await silentlyHydrateDriveData(currentUser.uid);
+        return;
+      }
       handleDriveAuthExpired();
       return;
     }
@@ -1054,7 +1041,7 @@ export default function App() {
       syncedAt: now,
       error: ok ? undefined : driveError || 'Échec de synchronisation Google Drive.',
     };
-  }, [driveConnected, buildSyncPayload, savePayloadToDrive, driveError, handleDriveAuthExpired]);
+  }, [driveConnected, currentUser, silentlyHydrateDriveData, buildSyncPayload, savePayloadToDrive, driveError, handleDriveAuthExpired]);
 
   const handleRestoreFromDrive = useCallback(async () => {
     if (driveAutoSaveTimerRef.current) {
@@ -1317,99 +1304,6 @@ export default function App() {
     } catch {
       // keep fallback estimated sentiment
     }
-  }, []);
-
-  // Persist target price alerts locally
-  useEffect(() => {
-    try {
-      localStorage.setItem(PRICE_ALERTS_STORAGE_KEY, JSON.stringify(priceAlerts));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [priceAlerts]);
-
-  // Evaluate active price alerts whenever live asset quotes update
-  useEffect(() => {
-    if (priceAlerts.length === 0 || assets.length === 0) return;
-    const priceBySymbol = new Map<string, number>();
-    assets.forEach((a) => {
-      if (a.price > 0) priceBySymbol.set(a.symbol, a.price);
-    });
-
-    const newlyTriggered: Array<{ alert: PriceAlert; currentPrice: number }> = [];
-    for (const alert of priceAlerts) {
-      if (alert.triggered) continue;
-      const current = priceBySymbol.get(alert.symbol);
-      if (!current || current <= 0) continue;
-      const hit =
-        (alert.condition === 'above' && current >= alert.targetPrice) ||
-        (alert.condition === 'below' && current <= alert.targetPrice);
-      if (hit) {
-        newlyTriggered.push({ alert, currentPrice: current });
-      }
-    }
-
-    if (newlyTriggered.length === 0) return;
-
-    const nowIso = new Date().toISOString();
-    const hitIds = new Map(newlyTriggered.map((t) => [t.alert.id, t.currentPrice]));
-    setPriceAlerts((prev) =>
-      prev.map((a) =>
-        hitIds.has(a.id)
-          ? { ...a, triggered: true, triggeredAt: nowIso, triggeredPrice: hitIds.get(a.id) }
-          : a
-      )
-    );
-
-    const first = newlyTriggered[0];
-    const dirSymbol = first.alert.condition === 'above' ? '≥' : '≤';
-    const toastMsg =
-      language === 'en'
-        ? `Target hit: ${first.alert.symbol} ${dirSymbol} ${first.alert.targetPrice} (now ${first.currentPrice})`
-        : `Seuil atteint : ${first.alert.symbol} ${dirSymbol} ${first.alert.targetPrice} (actuel ${first.currentPrice})`;
-    setAlertToast(toastMsg);
-
-    newlyTriggered.forEach(({ alert, currentPrice }) => {
-      sendPriceAlertNotification(
-        alert.symbol,
-        alert.condition,
-        alert.targetPrice,
-        currentPrice,
-        language === 'en' ? 'en' : 'fr'
-      );
-    });
-  }, [assets, priceAlerts, language]);
-
-  useEffect(() => {
-    if (!alertToast) return;
-    const t = setTimeout(() => setAlertToast(null), 6500);
-    return () => clearTimeout(t);
-  }, [alertToast]);
-
-  const handleAddPriceAlert = useCallback((input: Omit<PriceAlert, 'id' | 'createdAt' | 'triggered'>) => {
-    const newAlert: PriceAlert = {
-      ...input,
-      id: `pa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: new Date().toISOString(),
-      triggered: false,
-    };
-    setPriceAlerts((prev) => [newAlert, ...prev]);
-  }, []);
-
-  const handleDeletePriceAlert = useCallback((id: string) => {
-    setPriceAlerts((prev) => prev.filter((a) => a.id !== id));
-  }, []);
-
-  const handleResetPriceAlert = useCallback((id: string) => {
-    setPriceAlerts((prev) =>
-      prev.map((a) =>
-        a.id === id ? { ...a, triggered: false, triggeredAt: undefined, triggeredPrice: undefined } : a
-      )
-    );
-  }, []);
-
-  const handleClearTriggeredAlerts = useCallback(() => {
-    setPriceAlerts((prev) => prev.filter((a) => !a.triggered));
   }, []);
 
   // Refresh ALL live market quotes (Crypto via Binance + Indices/Forex/Stocks/Commodities via Public Yahoo Quotes)
@@ -1850,17 +1744,89 @@ export default function App() {
     }
   };
 
-  // Evaluate Decision Engine with live assets, live macro calendar, live geopolitical news & live Fear & Greed
+  // Derive relevant macro events strictly from Macro favorites/filters OR currencies linked to user's favorited assets
+  const favoriteMacroEvents = useMemo<EconomicCalendarEvent[]>(() => {
+    if (allLiveMacroEvents.length === 0) return liveMacroEvents;
+
+    const FIAT_CODES = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'NZD', 'CHF', 'CNY']);
+    const allowedCurrencies = new Set<string>();
+
+    // 1. Explicit currencies chosen in Macro filters (when not 'ALL')
+    const hasSpecificMacroCurrencies =
+      macroCurrencies.length > 0 && !macroCurrencies.includes('ALL');
+    if (hasSpecificMacroCurrencies) {
+      macroCurrencies.forEach((c) => {
+        const up = c.toUpperCase();
+        if (FIAT_CODES.has(up)) allowedCurrencies.add(up);
+      });
+    }
+
+    // 2. Currencies linked to the user's favorited assets (shortcutSymbols)
+    shortcutSymbols.forEach((rawSym) => {
+      const sym = rawSym.toUpperCase();
+      // Extract any fiat code in pairs like EUR/USD, GBP/JPY, XAU/USD, BTC/USD, WTI/USD
+      sym.split(/[/\-_ ]+/).forEach((part) => {
+        if (FIAT_CODES.has(part)) allowedCurrencies.add(part);
+      });
+      // Map common non-slash tickers / indices / commodities / stocks
+      if (/\b(DXY|USDX|SPX|US500|NDX|NAS100|US100|DJI|US30|WTI|USOIL|BRENT|NGAS|GOLD|SILVER|XAU|XAG)\b/.test(sym)) {
+        allowedCurrencies.add('USD');
+      } else if (/\b(DAX|DE40|CAC|CAC40|FR40|EU50|SX5E)\b/.test(sym)) {
+        allowedCurrencies.add('EUR');
+      } else if (/\b(FTSE|UK100)\b/.test(sym)) {
+        allowedCurrencies.add('GBP');
+      } else if (/\b(NIKKEI|JP225|NI225)\b/.test(sym)) {
+        allowedCurrencies.add('JPY');
+      } else if (/\b(ASX|AU200)\b/.test(sym)) {
+        allowedCurrencies.add('AUD');
+      } else if (/\b(TSX)\b/.test(sym)) {
+        allowedCurrencies.add('CAD');
+      } else {
+        const found = assets.find((a) => a.symbol.toUpperCase() === sym);
+        if (found && (found.category === 'stocks' || found.category === 'crypto' || found.category === 'commodities')) {
+          allowedCurrencies.add('USD');
+        }
+      }
+    });
+
+    const allowedImpacts = new Set(
+      macroImpacts.length > 0 ? macroImpacts : ['FORT', 'MOYEN']
+    );
+
+    const filtered = allLiveMacroEvents.filter((e) => {
+      if (!allowedImpacts.has(e.impact)) return false;
+      if (allowedCurrencies.size > 0) {
+        return allowedCurrencies.has((e.currency || '').toUpperCase());
+      }
+      return e.impact === 'FORT' || e.impact === 'MOYEN';
+    });
+
+    return filtered.slice(0, 10).map((e) => ({
+      id: e.id,
+      date: e.dateDisplay || e.date,
+      rawDate: e.date,
+      time: `${e.time} UTC`,
+      rawTimeUtc: e.time,
+      country: e.country,
+      event: e.event,
+      impact: e.impact,
+      forecast: e.forecast,
+      actual: e.actual,
+      previous: e.previous,
+      bias: e.bias,
+    }));
+  }, [allLiveMacroEvents, liveMacroEvents, macroCurrencies, macroImpacts, shortcutSymbols, assets]);
+
+  // Evaluate Decision Engine with live assets, favorite-scoped macro calendar, live geopolitical news & live Fear & Greed
   const decisionScore = evaluateMarketDecision(
     candles,
     activeAsset,
     assets,
-    liveMacroEvents,
+    favoriteMacroEvents,
     liveNewsItems,
     liveFearGreed,
     language === 'en' ? 'en' : 'fr'
   );
-  const activeAlertsCount = priceAlerts.filter((a) => !a.triggered).length;
 
   const handleAddCustomAsset = (newAsset: Asset) => {
     let updatedAssets = assets;
@@ -1998,17 +1964,7 @@ export default function App() {
               onRefresh={() => {
                 handleRefreshAll();
               }}
-              onOpenLotCalc={(preset) => {
-                setLotCalcPreset(preset || {});
-                setIsLotCalcOpen(true);
-              }}
-              onOpenAiCopilot={() => setIsAiCopilotOpen(true)}
-              onOpenPriceAlerts={() => setIsPriceAlertsOpen(true)}
-              activeAlertsCount={activeAlertsCount}
             />
-
-            {/* Les Bases pour les Nuls (CPI = Inflation, Taux, USD, XAU, S&P 500) */}
-            <MacroBasicsForDummiesCard />
           </div>
         )}
 
@@ -2088,6 +2044,8 @@ export default function App() {
               onChangeHoldInitialCapital={setTaxHoldInitialCapital}
             />
           )}
+
+          {activeTab === 'basics' && <MacroBasicsForDummiesCard />}
         </Suspense>
       </main>
 
@@ -2137,62 +2095,6 @@ export default function App() {
         onClose={() => setIsMindsetModalOpen(false)}
         dayKey={todayDateKey}
       />
-      <Suspense fallback={null}>
-        {isLotCalcOpen && (
-          <LotSizeCalculatorModal
-            isOpen={isLotCalcOpen}
-            onClose={() => setIsLotCalcOpen(false)}
-            assets={assets}
-            initialAsset={activeAsset}
-            timeframe={timeframe}
-            initialEntry={lotCalcPreset.entry}
-            initialSl={lotCalcPreset.sl}
-            initialTp={lotCalcPreset.tp}
-            initialDirection={lotCalcPreset.direction}
-            onSaveScenario={handleSaveJournalScenario}
-          />
-        )}
-        {isAiCopilotOpen && (
-          <AiCopilotModal
-            isOpen={isAiCopilotOpen}
-            onClose={() => setIsAiCopilotOpen(false)}
-            asset={activeAsset}
-            candles={candles}
-            timeframe={timeframe}
-            indicators={indicators}
-            onSaveScenario={handleSaveJournalScenario}
-          />
-        )}
-        {isPriceAlertsOpen && (
-          <PriceAlertsModal
-            isOpen={isPriceAlertsOpen}
-            onClose={() => setIsPriceAlertsOpen(false)}
-            assets={assets}
-            activeAsset={activeAsset}
-            alerts={priceAlerts}
-            onAddAlert={handleAddPriceAlert}
-            onDeleteAlert={handleDeletePriceAlert}
-            onResetAlert={handleResetPriceAlert}
-            onClearTriggered={handleClearTriggeredAlerts}
-          />
-        )}
-      </Suspense>
-      {alertToast && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-1.5rem)] bg-amber-500/15 backdrop-blur-md border border-amber-400/50 text-amber-100 rounded-xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <BellRing className="w-4 h-4 text-amber-300 shrink-0" />
-            <span>{alertToast}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setAlertToast(null)}
-            className="text-amber-200 hover:text-white cursor-pointer"
-            aria-label={language === 'en' ? 'Dismiss' : 'Fermer'}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
       <OfflineIndicator />
     </div>
   );

@@ -8,12 +8,11 @@ import {
   Info,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
   Sparkles,
   BarChart3,
   ShieldAlert,
   X,
-  Grid,
-  List,
   RotateCw,
   TrendingUp,
 } from 'lucide-react';
@@ -277,30 +276,18 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     }
   };
 
-  // View Mode: Grid (Visual Calendar) vs List vs Today
-  const [localViewMode, setLocalViewMode] = useState<'grid' | 'list' | 'today'>(() => {
-    try {
-      const saved = localStorage.getItem('trading_app_macro_view_mode') as any;
-      if (saved && ['grid', 'list', 'today'].includes(saved)) return saved;
-    } catch {
-      // fallback
-    }
-    return 'grid';
-  });
-
-  const viewMode = controlledViewMode !== undefined ? controlledViewMode : localViewMode;
-  const setViewMode = (mode: 'grid' | 'list' | 'today') => {
-    if (onChangeViewMode) onChangeViewMode(mode);
-    else setLocalViewMode(mode);
-  };
+  // Default view mode is always Grid (calendar)
+  const viewMode: 'grid' | 'list' | 'today' = 'grid';
+  void controlledViewMode;
+  void onChangeViewMode;
 
   useEffect(() => {
     try {
-      localStorage.setItem('trading_app_macro_view_mode', viewMode);
+      localStorage.setItem('trading_app_macro_view_mode', 'grid');
     } catch {
       // ignore
     }
-  }, [viewMode]);
+  }, []);
 
   useEffect(() => {
     try {
@@ -524,6 +511,50 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     return inMonth;
   }, [eventsMatchingFilters, selectedDay, quickPeriod, weekRanges, activeMonthObj.value]);
 
+  // Group filtered events chronologically by weekday/date (e.g., Lundi 4 mai, Mardi 5 mai, ...)
+  const [collapsedDays, setCollapsedDays] = useState<Set<string>>(() => new Set());
+  const toggleDayCollapsed = (dateIso: string) => {
+    setCollapsedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(dateIso)) next.delete(dateIso);
+      else next.add(dateIso);
+      return next;
+    });
+  };
+
+  const groupedEventsByDay = useMemo(() => {
+    const groups = new Map<string, typeof filteredEvents>();
+    for (const evt of filteredEvents) {
+      const key = evt.displayDateIso;
+      const list = groups.get(key);
+      if (list) list.push(evt);
+      else groups.set(key, [evt]);
+    }
+    const dayFormatter = new Intl.DateTimeFormat(language === 'fr' ? 'fr-FR' : 'en-US', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    });
+    return Array.from(groups.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dateIso, events]) => {
+        const [y, m, d] = dateIso.split('-').map(Number);
+        const rawLabel =
+          y && m && d ? dayFormatter.format(new Date(Date.UTC(y, m - 1, d, 12))) : dateIso;
+        const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+        const highImpactCount = events.filter((e) => e.impact === 'FORT').length;
+        const sortedEvents = [...events].sort((a, b) => a.displayTime.localeCompare(b.displayTime));
+        return {
+          dateIso,
+          label,
+          isToday: dateIso === todayIsoStr,
+          highImpactCount,
+          events: sortedEvents,
+        };
+      });
+  }, [filteredEvents, language, todayIsoStr]);
+
   // Keep selected event synchronized with latest live data (clear when no matches)
   useEffect(() => {
     if (filteredEvents.length === 0) {
@@ -744,54 +775,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
             </div>
           </div>
 
-          {/* 2. MODE D'AFFICHAGE: GRILLE CALENDRIER vs LISTE vs AUJOURD'HUI */}
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <div className="bg-slate-950 p-1 sm:p-1.5 rounded-xl border border-slate-800 flex flex-wrap sm:flex-nowrap items-center gap-1 sm:gap-1.5 w-full sm:w-auto">
-              <button
-                onClick={() => {
-                  setViewMode('today');
-                  setQuickPeriod('today');
-                  const currentMonthVal = weekRanges.currentMonthValue;
-                  if (availableMonths.some((m) => m.value === currentMonthVal)) {
-                    setSelectedMonthValue(currentMonthVal);
-                  }
-                  setSelectedDay(todayIsoStr);
-                }}
-                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all whitespace-nowrap ${
-                  viewMode === 'today'
-                    ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-lg shadow-emerald-500/20'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-900'
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
-                <span>{language === 'fr' ? "Aujourd'hui" : 'Today'}</span>
-              </button>
-
-              <button
-                onClick={() => setViewMode('grid')}
-                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition-all whitespace-nowrap ${
-                  viewMode === 'grid'
-                    ? 'bg-cyan-600 text-slate-50'
-                    : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800'
-                }`}
-              >
-                <Grid className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span>{language === 'fr' ? 'Grille' : 'Grid'}</span>
-              </button>
-
-              <button
-                onClick={() => setViewMode('list')}
-                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                  viewMode === 'list'
-                    ? 'bg-cyan-600 text-slate-50'
-                    : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800'
-                }`}
-              >
-                <List className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span>{language === 'fr' ? 'Liste' : 'List'}</span>
-              </button>
-            </div>
-          </div>
         </div>
 
         {/* 3. MULTI-IMPACT & CURRENCY FILTERS */}
@@ -1116,104 +1099,153 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 </span>
               </div>
 
-              <div className="divide-y divide-slate-800/80">
-                {filteredEvents.map((evt) => {
-                  const isSelected = selectedEvent?.id === evt.id;
-                  const formattedTime = evt.displayTime;
-                  const formattedDate = evt.displayDateLabel;
+              <div>
+                {groupedEventsByDay.map((group) => {
+                  const isCollapsed = collapsedDays.has(group.dateIso);
                   return (
-                    <div
-                      key={evt.id}
-                      onClick={() => setSelectedEvent(evt)}
-                      className={`p-3.5 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        isSelected
-                          ? 'bg-slate-800/80 border-l-4 border-emerald-400'
-                          : 'hover:bg-slate-850/60'
-                      }`}
-                    >
-                      {/* Left: Time & Event Details */}
-                      <div className="flex items-start gap-3">
-                        <div className="flex flex-col items-center justify-center bg-slate-950 border border-slate-800 px-2.5 py-1.5 rounded-lg shrink-0 text-center min-w-[75px]">
-                          <span className="text-[10px] text-slate-400 font-mono uppercase">
-                            {formattedDate.split(' ')[0]} {formattedDate.split(' ')[1]}
+                    <div key={group.dateIso} className="border-b border-slate-800 last:border-b-0">
+                      {/* Day Group Header */}
+                      <button
+                        type="button"
+                        onClick={() => toggleDayCollapsed(group.dateIso)}
+                        className={`w-full px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border-b border-slate-800/70 ${
+                          group.isToday
+                            ? 'bg-emerald-500/10 hover:bg-emerald-500/15'
+                            : 'bg-slate-950/90 hover:bg-slate-850/80'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          {isCollapsed ? (
+                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-cyan-400 shrink-0" />
+                          )}
+                          <span
+                            className={`text-xs sm:text-sm font-extrabold tracking-wide ${
+                              group.isToday ? 'text-emerald-300' : 'text-slate-100'
+                            }`}
+                          >
+                            {group.label}
                           </span>
-                          <span className="text-xs font-bold text-emerald-400 font-mono">
-                            {formattedTime}
+                          {group.isToday && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase">
+                              {language === 'fr' ? "Aujourd'hui" : 'Today'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                          {group.highImpactCount > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-bold">
+                              {group.highImpactCount} {language === 'fr' ? 'fort' : 'high'}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700 font-semibold">
+                            {group.events.length} {language === 'fr' ? (group.events.length > 1 ? 'annonces' : 'annonce') : (group.events.length > 1 ? 'events' : 'event')}
                           </span>
                         </div>
+                      </button>
 
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-slate-100 text-xs">
-                              {evt.country}
-                            </span>
-                            <span className="font-semibold text-slate-200 text-xs">
-                              {evt.event}
-                            </span>
-                            <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-slate-950 border border-slate-800 rounded">
-                              {evt.category}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
-                            <span>
-                              {language === 'fr' ? 'Prévision :' : 'Forecast:'} <strong className="text-slate-300">{evt.forecast}</strong>
-                            </span>
-                            <span>
-                              {language === 'fr' ? 'Actuel :' : 'Actual:'}{' '}
-                              <strong
-                                className={
-                                  evt.actual === '-'
-                                    ? 'text-slate-500 font-mono'
-                                    : evt.bias === 'HAUSSIER' || (evt.bias as string) === 'BULLISH'
-                                    ? 'text-emerald-400 font-bold font-mono'
-                                    : evt.bias === 'BAISSIER' || (evt.bias as string) === 'BEARISH'
-                                    ? 'text-rose-400 font-bold font-mono'
-                                    : 'text-slate-200 font-bold font-mono'
-                                }
+                      {/* Events for this Day */}
+                      {!isCollapsed && (
+                        <div className="divide-y divide-slate-800/70">
+                          {group.events.map((evt) => {
+                            const isSelected = selectedEvent?.id === evt.id;
+                            const formattedTime = evt.displayTime;
+                            return (
+                              <div
+                                key={evt.id}
+                                onClick={() => setSelectedEvent(evt)}
+                                className={`p-3.5 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                  isSelected
+                                    ? 'bg-slate-800/80 border-l-4 border-emerald-400'
+                                    : 'hover:bg-slate-850/60'
+                                }`}
                               >
-                                {evt.actual}
-                              </strong>
-                            </span>
-                            <span>
-                              {language === 'fr' ? 'Précédent :' : 'Previous:'} <strong className="text-slate-400">{evt.previous}</strong>
-                            </span>
-                          </div>
+                                {/* Left: Time & Event Details */}
+                                <div className="flex items-start gap-3">
+                                  <div className="flex items-center justify-center bg-slate-950 border border-slate-800 px-2.5 py-2 rounded-lg shrink-0 text-center min-w-[64px]">
+                                    <span className="text-xs font-bold text-emerald-400 font-mono">
+                                      {formattedTime}
+                                    </span>
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-bold text-slate-100 text-xs">
+                                        {evt.country}
+                                      </span>
+                                      <span className="font-semibold text-slate-200 text-xs">
+                                        {evt.event}
+                                      </span>
+                                      <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-slate-950 border border-slate-800 rounded">
+                                        {evt.category}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
+                                      <span>
+                                        {language === 'fr' ? 'Prévision :' : 'Forecast:'} <strong className="text-slate-300">{evt.forecast}</strong>
+                                      </span>
+                                      <span>
+                                        {language === 'fr' ? 'Actuel :' : 'Actual:'}{' '}
+                                        <strong
+                                          className={
+                                            evt.actual === '-'
+                                              ? 'text-slate-500 font-mono'
+                                              : evt.bias === 'HAUSSIER' || (evt.bias as string) === 'BULLISH'
+                                              ? 'text-emerald-400 font-bold font-mono'
+                                              : evt.bias === 'BAISSIER' || (evt.bias as string) === 'BEARISH'
+                                              ? 'text-rose-400 font-bold font-mono'
+                                              : 'text-slate-200 font-bold font-mono'
+                                          }
+                                        >
+                                          {evt.actual}
+                                        </strong>
+                                      </span>
+                                      <span>
+                                        {language === 'fr' ? 'Précédent :' : 'Previous:'} <strong className="text-slate-400">{evt.previous}</strong>
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Right: Impact Badge & Bias */}
+                                <div className="flex items-center gap-2 justify-end shrink-0">
+                                  <span
+                                    className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-md border ${
+                                      evt.impact === 'FORT'
+                                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                        : evt.impact === 'MOYEN'
+                                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    }`}
+                                  >
+                                    {evt.impact === 'FORT'
+                                      ? (language === 'fr' ? '🔴 Impact Fort' : '🔴 High Impact')
+                                      : evt.impact === 'MOYEN'
+                                      ? (language === 'fr' ? '🟠 Impact Moyen' : '🟠 Medium Impact')
+                                      : (language === 'fr' ? '🟢 Faible' : '🟢 Low Impact')}
+                                  </span>
+
+                                  <span
+                                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded border ${
+                                      evt.bias === 'HAUSSIER' || (evt.bias as string) === 'BULLISH'
+                                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                        : evt.bias === 'BAISSIER' || (evt.bias as string) === 'BEARISH'
+                                        ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                                    }`}
+                                  >
+                                    {evt.bias}
+                                  </span>
+
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      </div>
-
-                      {/* Right: Impact Badge & Bias */}
-                      <div className="flex items-center gap-2 justify-end shrink-0">
-                        <span
-                          className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-md border ${
-                            evt.impact === 'FORT'
-                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                              : evt.impact === 'MOYEN'
-                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          }`}
-                        >
-                          {evt.impact === 'FORT'
-                            ? (language === 'fr' ? '🔴 Impact Fort' : '🔴 High Impact')
-                            : evt.impact === 'MOYEN'
-                            ? (language === 'fr' ? '🟠 Impact Moyen' : '🟠 Medium Impact')
-                            : (language === 'fr' ? '🟢 Faible' : '🟢 Low Impact')}
-                        </span>
-
-                        <span
-                          className={`text-[10px] font-mono font-bold px-2 py-1 rounded border ${
-                            evt.bias === 'HAUSSIER' || (evt.bias as string) === 'BULLISH'
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : evt.bias === 'BAISSIER' || (evt.bias as string) === 'BEARISH'
-                              ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                              : 'bg-slate-800 text-slate-400 border-slate-700'
-                          }`}
-                        >
-                          {evt.bias}
-                        </span>
-
-                        <ChevronRight className="w-4 h-4 text-slate-500" />
-                      </div>
+                      )}
                     </div>
                   );
                 })}

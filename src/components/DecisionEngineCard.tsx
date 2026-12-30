@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ShieldCheck,
   AlertTriangle,
   XCircle,
   CheckCircle2,
@@ -19,10 +18,7 @@ import {
   Target,
   ArrowUpRight,
   ArrowDownRight,
-  Activity,
-  Calculator,
-  Sparkles,
-  BellRing,
+  ExternalLink,
 } from 'lucide-react';
 import { MarketDecisionScore, Asset, Candle } from '../types';
 import { formatWithTimezone } from '../utils/timezone';
@@ -34,10 +30,6 @@ interface DecisionEngineCardProps {
   asset: Asset;
   candles: Candle[];
   onRefresh?: () => void;
-  onOpenLotCalc?: (preset?: { entry?: number; sl?: number; tp?: number; direction?: 'BUY' | 'SELL' }) => void;
-  onOpenAiCopilot?: () => void;
-  onOpenPriceAlerts?: () => void;
-  activeAlertsCount?: number;
 }
 
 export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
@@ -45,10 +37,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
   asset,
   candles,
   onRefresh,
-  onOpenLotCalc,
-  onOpenAiCopilot,
-  onOpenPriceAlerts,
-  activeAlertsCount = 0,
 }) => {
   const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'checklist' | 'sessions' | 'geo_oil' | 'sentiment' | 'calendar_fomc' | 'counter_intuitive'>('checklist');
@@ -110,19 +98,9 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
     <div className="glass-panel rounded-2xl p-3.5 sm:p-6 shadow-2xl space-y-4 sm:space-y-6 border border-slate-800/80 relative z-0">
       {/* Header with Refresh Button & Live Sync */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-          <div className="p-2 bg-gradient-to-tr from-emerald-600 via-teal-600 to-cyan-600 rounded-lg text-white shadow-md shrink-0">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-bold text-slate-100 text-sm sm:text-base tracking-tight flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <span>{t('decision.title', 'Assistant de Décision Achat / Vente')}</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 rounded-full font-semibold">
-                {t('decision.4pillars', '4-Piliers Confluence')}
-              </span>
-            </h3>
-          </div>
-        </div>
+        <h2 className="text-lg sm:text-xl font-bold text-slate-100 tracking-tight">
+          Confluence
+        </h2>
 
         {/* Refresh & Sync Button */}
         <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -181,101 +159,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
         </div>
       </div>
 
-      {/* Extended Macro Quick Bar: Oil, Risk Premium, Central Banks, DXY, Silver & 200H EMA/SMA */}
-      <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-        {/* Pétrole WTI & Prime de Risque */}
-        <div className="space-y-1">
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-            <Flame className="w-3.5 h-3.5 text-amber-400" />
-            <span>{t('decision.oilRiskPremium', 'Pétrole WTI & Prime Risque')}</span>
-          </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-slate-300">
-                WTI Crude: <strong>{decision.macroCorrelations.oilPrice > 0 ? `$${decision.macroCorrelations.oilPrice}` : 'Sync...'}</strong>
-              </span>
-              <span className={`${decision.macroCorrelations.oilChange >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-bold`}>
-                {decision.macroCorrelations.oilChange >= 0 ? '+' : ''}
-                {decision.macroCorrelations.oilChange}%
-              </span>
-            </div>
-            <div className="text-[10px] text-amber-300 font-mono truncate">
-              {decision.macroCorrelations.riskPremiumLabel}
-            </div>
-          </div>
-
-          {/* Achats Banques Centrales */}
-          <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
-            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-              <Landmark className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{t('decision.centralBanks', 'Banques Centrales (BRICS)')}</span>
-            </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-slate-300">{t('decision.goldAccumulation', 'Accumulation Or:')}</span>
-              <span className="text-emerald-400 font-bold">
-                {decision.macroCorrelations.centralBankGoldPurchasesTons > 0
-                  ? `${decision.macroCorrelations.centralBankGoldPurchasesTons} T/${t('decision.yearShort', 'an')}`
-                  : 'Sync...'}
-              </span>
-            </div>
-            <div className="text-[10px] text-emerald-400 font-mono truncate">
-              {decision.macroCorrelations.centralBankLabel}
-            </div>
-          </div>
-
-          {/* DXY & XAG/USD Silver */}
-          <div className="space-y-1 sm:border-l sm:border-slate-800 sm:pl-3">
-            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-              <Globe className="w-3.5 h-3.5 text-cyan-400" />
-              <span>DXY & Silver Live</span>
-            </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-slate-300">
-                DXY: <strong>{decision.macroCorrelations.dxyPrice > 0 ? `$${decision.macroCorrelations.dxyPrice}` : 'Sync...'}</strong>
-              </span>
-              <span className="text-cyan-300 font-bold">
-                Silver: {decision.macroCorrelations.silverPrice > 0 ? `$${decision.macroCorrelations.silverPrice}` : 'Sync...'}
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              {decision.macroCorrelations.dxyCorrelationLabel}
-            </div>
-          </div>
-
-        {/* 200 H1 Candles Trend (EMA200 & SMA200) */}
-        {(() => {
-          const statusUpper = decision.movingAverages200H.trendStatus.toUpperCase();
-          const isBearishTrend = statusUpper.includes('BAISSIER') || statusUpper.includes('BEARISH');
-          const isBullishTrend = statusUpper.includes('HAUSSIER') || statusUpper.includes('BULLISH');
-          const trendColorClass = isBearishTrend
-            ? 'text-rose-400'
-            : isBullishTrend
-            ? 'text-emerald-400'
-            : 'text-amber-400';
-
-          return (
-            <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-                {isBearishTrend ? (
-                  <TrendingDown className={`w-3.5 h-3.5 ${trendColorClass}`} />
-                ) : isBullishTrend ? (
-                  <TrendingUp className={`w-3.5 h-3.5 ${trendColorClass}`} />
-                ) : (
-                  <Activity className={`w-3.5 h-3.5 ${trendColorClass}`} />
-                )}
-                <span>{t('decision.trend200H', 'Tendance 200 Chandelles 1H')}</span>
-              </div>
-              <div className="flex items-center justify-between font-mono text-[11px]">
-                <span className="text-slate-300">EMA200: <strong>${decision.movingAverages200H.ema200.toFixed(2)}</strong></span>
-                <span className="text-slate-300">SMA200: <strong>${decision.movingAverages200H.sma200.toFixed(2)}</strong></span>
-              </div>
-              <div className={`text-[10px] ${trendColorClass} font-bold font-mono`}>
-                {decision.movingAverages200H.trendStatus}
-              </div>
-            </div>
-          );
-        })()}
-      </div>
-
       {/* Main Score & Signal Verdict Box */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-950 p-4 rounded-xl border border-slate-800">
         {/* Score Dial / Bar */}
@@ -318,79 +201,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           >
             {decision.signalLabel}
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            {decision.summaryText}
-          </p>
-
-          {/* Dynamic ATR(14) Entry / SL / TP suggestion */}
-          {decision.algorithmicRecommendation.targetEntry > 0 && decision.algorithmicRecommendation.stopLossSuggest > 0 && (
-            <div className="w-full grid grid-cols-3 gap-1.5 pt-1 font-mono text-[11px]">
-              <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-center">
-                <div className="text-[10px] text-slate-400 uppercase">{language === 'fr' ? 'Entrée' : 'Entry'}</div>
-                <div className="text-slate-100 font-bold tabular-nums">
-                  {decision.algorithmicRecommendation.targetEntry.toFixed(asset.decimals ?? 2)}
-                </div>
-              </div>
-              <div className="bg-rose-500/10 border border-rose-500/25 rounded-lg px-2 py-1.5 text-center">
-                <div className="text-[10px] text-rose-300 uppercase">SL (1.5×ATR)</div>
-                <div className="text-rose-400 font-bold tabular-nums">
-                  {decision.algorithmicRecommendation.stopLossSuggest.toFixed(asset.decimals ?? 2)}
-                </div>
-              </div>
-              <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2 py-1.5 text-center">
-                <div className="text-[10px] text-emerald-300 uppercase">TP (3×ATR)</div>
-                <div className="text-emerald-400 font-bold tabular-nums">
-                  {decision.algorithmicRecommendation.takeProfitSuggest.toFixed(asset.decimals ?? 2)}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Quick tools action bar */}
-          {(onOpenLotCalc || onOpenAiCopilot || onOpenPriceAlerts) && (
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1.5 w-full">
-              {onOpenLotCalc && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenLotCalc({
-                      entry: decision.algorithmicRecommendation.targetEntry,
-                      sl: decision.algorithmicRecommendation.stopLossSuggest,
-                      tp: decision.algorithmicRecommendation.takeProfitSuggest,
-                      direction: decision.totalScore >= 50 ? 'BUY' : 'SELL',
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-[11px] font-semibold transition-colors cursor-pointer"
-                >
-                  <Calculator className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>{language === 'fr' ? 'Calculer Lot / Risque' : 'Lot / Risk Calc'}</span>
-                </button>
-              )}
-              {onOpenAiCopilot && (
-                <button
-                  type="button"
-                  onClick={onOpenAiCopilot}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 text-[11px] font-semibold transition-colors cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-                  <span>{language === 'fr' ? 'Analyse IA' : 'AI Analysis'}</span>
-                </button>
-              )}
-              {onOpenPriceAlerts && (
-                <button
-                  type="button"
-                  onClick={onOpenPriceAlerts}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/35 text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer"
-                >
-                  <BellRing className="w-3.5 h-3.5 text-amber-300" />
-                  <span>
-                    {language === 'fr' ? 'Alertes prix' : 'Price alerts'}
-                    {activeAlertsCount > 0 ? ` (${activeAlertsCount})` : ''}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </div>
 
@@ -472,12 +282,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
       {/* Tab 1: Checklist Confluence */}
       {activeTab === 'checklist' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-slate-400">
-            <span>{language === 'fr' ? "Filtres de confirmation validés par l'algorithme" : "Confirmation filters validated by algorithm"}</span>
-            <span className="text-[11px] font-mono text-emerald-400 font-semibold">
-              {language === 'fr' ? "Timing d'entrée validé sur 200 chandelles H1" : "Entry timing validated on 200 H1 candles"}
-            </span>
-          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             {decision.checklist.map((item) => {
               const isValid = item.status === 'VALIDE';
@@ -598,38 +402,64 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                   : "No major geopolitical headline (war, strikes, sanctions, trade deal, or ceasefire) is currently detected in the live feed. The Geopolitics pillar remains neutral (50/100)."}
               </div>
             ) : (
-              decision.geopoliticalFactors.map((factor) => (
-                <div
-                  key={factor.id}
-                  className="p-3.5 bg-slate-950/90 rounded-lg border border-slate-800 space-y-1.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-slate-100 text-xs flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0"></span>
-                      {factor.title}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[10px] font-mono text-slate-400 px-2 py-0.5 bg-slate-900 border border-slate-800 rounded">
-                        {factor.region}
+              decision.geopoliticalFactors.map((factor) => {
+                const safeUrl =
+                  factor.url && /^https?:\/\//i.test(factor.url.trim())
+                    ? factor.url.trim()
+                    : undefined;
+                const cardContent = (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-slate-100 text-xs flex items-center gap-2 group-hover:text-cyan-300 transition-colors">
+                        <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0"></span>
+                        <span>{factor.title}</span>
+                        {safeUrl && (
+                          <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-400 shrink-0 transition-colors" />
+                        )}
                       </span>
-                      <span
-                        className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                          factor.impact === 'HAUSSIER'
-                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                            : factor.impact === 'BAISSIER'
-                            ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                            : 'bg-slate-800 text-slate-300 border border-slate-700'
-                        }`}
-                      >
-                        {factor.impact === 'HAUSSIER' ? (language === 'fr' ? 'HAUSSIER' : 'BULLISH') : factor.impact === 'BAISSIER' ? (language === 'fr' ? 'BAISSIER' : 'BEARISH') : factor.impact} ({factor.severity})
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-mono text-slate-400 px-2 py-0.5 bg-slate-900 border border-slate-800 rounded">
+                          {factor.region}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
+                            factor.impact === 'HAUSSIER'
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : factor.impact === 'BAISSIER'
+                              ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                              : 'bg-slate-800 text-slate-300 border border-slate-700'
+                          }`}
+                        >
+                          {factor.impact === 'HAUSSIER' ? (language === 'fr' ? 'HAUSSIER' : 'BULLISH') : factor.impact === 'BAISSIER' ? (language === 'fr' ? 'BAISSIER' : 'BEARISH') : factor.impact} ({factor.severity})
+                        </span>
+                      </div>
                     </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {factor.description}
+                    </p>
+                  </>
+                );
+
+                return safeUrl ? (
+                  <a
+                    key={factor.id}
+                    href={safeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={language === 'fr' ? "Lire l'article complet" : 'Read full article'}
+                    className="group block p-3.5 bg-slate-950/90 hover:bg-slate-900 rounded-lg border border-slate-800 hover:border-cyan-500/50 space-y-1.5 transition-colors cursor-pointer"
+                  >
+                    {cardContent}
+                  </a>
+                ) : (
+                  <div
+                    key={factor.id}
+                    className="p-3.5 bg-slate-950/90 rounded-lg border border-slate-800 space-y-1.5"
+                  >
+                    {cardContent}
                   </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    {factor.description}
-                  </p>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -754,46 +584,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
               );
             })()}
           </div>
-
-          <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs space-y-2">
-            <div className="font-bold text-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <span>{language === 'fr' ? 'Positionnement des Flux Institutionnels :' : 'Institutional Flow Positioning:'}</span>
-              <span
-                className={`font-mono font-bold uppercase ${
-                  decision.marketSentiment.institutionalBias === 'BULLISH'
-                    ? 'text-emerald-400'
-                    : decision.marketSentiment.institutionalBias === 'BEARISH'
-                    ? 'text-rose-400'
-                    : 'text-amber-400'
-                }`}
-              >
-                {decision.marketSentiment.institutionalBias === 'BULLISH'
-                  ? language === 'fr'
-                    ? 'ACCUMULATION (HAUSSIER)'
-                    : 'ACCUMULATION (BULLISH)'
-                  : decision.marketSentiment.institutionalBias === 'BEARISH'
-                  ? language === 'fr'
-                    ? 'DISTRIBUTION (BAISSIER)'
-                    : 'DISTRIBUTION (BEARISH)'
-                  : language === 'fr'
-                  ? 'NEUTRE'
-                  : 'NEUTRAL'}
-              </span>
-            </div>
-            <p className="text-slate-400 leading-relaxed text-[11px]">
-              {decision.marketSentiment.institutionalBias === 'BULLISH'
-                ? language === 'fr'
-                  ? 'La structure technique indique un soutien acheteur dominant sur les replis.'
-                  : 'Technical structure indicates dominant buy-side support on pullbacks.'
-                : decision.marketSentiment.institutionalBias === 'BEARISH'
-                ? language === 'fr'
-                  ? 'La pression vendeuse reste dominante sous les moyennes mobiles clés.'
-                  : 'Selling pressure remains dominant below key moving averages.'
-                : language === 'fr'
-                ? 'Flux équilibrés sans biais directionnel marqué à court terme.'
-                : 'Balanced flows with no strong directional bias in the short term.'}
-            </p>
-          </div>
         </div>
       )}
 
@@ -814,7 +604,9 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           <div className="grid grid-cols-1 gap-2.5">
             {decision.economicEvents.length === 0 ? (
               <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-lg text-center text-xs text-slate-400">
-                {language === 'fr' ? 'Synchronisation du calendrier macro Forex Factory en cours...' : 'Syncing live Forex Factory calendar...'}
+                {language === 'fr'
+                  ? 'Aucune annonce macro ne correspond à vos devises favorites ni à vos filtres Macro.'
+                  : 'No macro events match your favorited currencies or Macro filters.'}
               </div>
             ) : decision.economicEvents.map((evt) => {
               let displayDate = evt.date || '';

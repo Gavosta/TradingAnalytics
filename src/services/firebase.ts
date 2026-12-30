@@ -27,6 +27,13 @@ export const driveGoogleProvider = new GoogleAuthProvider();
 DRIVE_SCOPES.forEach((scope) => driveGoogleProvider.addScope(scope));
 driveGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const driveReconnectProvider = new GoogleAuthProvider();
+DRIVE_SCOPES.forEach((scope) => driveReconnectProvider.addScope(scope));
+driveReconnectProvider.setCustomParameters({
+  prompt: 'select_account consent',
+  include_granted_scopes: 'true',
+});
+
 export {
   GoogleAuthProvider,
   signInWithPopup,

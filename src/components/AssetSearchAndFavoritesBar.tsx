@@ -479,17 +479,7 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
 
       {/* Favorites Watchlist Bar with Real-Time Prices & Trend Status */}
       <div className="bg-slate-900/90 backdrop-blur-md border border-slate-800/90 rounded-2xl p-3 sm:p-4 shadow-xl relative z-10">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2.5 border-b border-slate-800/80">
-          <div className="flex items-center gap-2">
-            <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-            <h3 className="text-xs sm:text-sm font-extrabold text-slate-100 tracking-wide flex items-center gap-2">
-              {language === 'fr' ? 'Favoris & Flux en Direct' : 'Favorites & Live Stream'}
-              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                {favoriteAssets.length}
-              </span>
-            </h3>
-          </div>
-
+        <div className="flex flex-wrap items-center justify-end gap-2 mb-3 pb-2.5 border-b border-slate-800/80">
           <div className="flex items-center gap-1.5">
             {/* Quick Filter: All vs Gainers vs Losers */}
             <div className="flex items-center bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[11px]">

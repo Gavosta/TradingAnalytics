@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useLanguage, Language } from '../context/LanguageContext';
 
 export interface TradingSession {
@@ -230,23 +230,10 @@ export const getSessionOverlaps = (lang: Language): SessionOverlap[] => [
   },
 ];
 
-/** Compute local time segments (0..24) for a UTC interval on the device's clock */
-function getLocalSegments(startUtc: number, endUtc: number, offsetHours: number): Array<{ left: number; width: number }> {
-  const start = ((startUtc + offsetHours) % 24 + 24) % 24;
-  const end = ((endUtc + offsetHours) % 24 + 24) % 24;
-  if (start < end) {
-    return [{ left: (start / 24) * 100, width: ((end - start) / 24) * 100 }];
-  }
-  return [
-    { left: (start / 24) * 100, width: ((24 - start) / 24) * 100 },
-    { left: 0, width: (end / 24) * 100 },
-  ];
-}
-
 export const MarketSessionsCard: React.FC = () => {
   const { language, t } = useLanguage();
   const [now, setNow] = useState<Date>(() => new Date());
-  const [activeTabFilter, setActiveTabFilter] = useState<'all' | 'sessions' | 'overlaps'>('all');
+  const activeTabFilter: 'all' = 'all';
   const [expandedOverlapId, setExpandedOverlapId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -256,8 +243,6 @@ export const MarketSessionsCard: React.FC = () => {
 
   const utcOffsetHours = -now.getTimezoneOffset() / 60;
   const currentUtcHours = now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600;
-  const localHoursDecimal = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
-  const nowMarkerPercent = (localHoursDecimal / 24) * 100;
 
   const TRADING_SESSIONS = getTradingSessions(language);
   const SESSION_OVERLAPS = getSessionOverlaps(language);
@@ -327,12 +312,8 @@ export const MarketSessionsCard: React.FC = () => {
     return currentUtcHours >= startUtc || currentUtcHours < endUtc;
   };
 
-  const clockStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
   const activeSessionsCount = TRADING_SESSIONS.filter((s) => getSessionState(s).isOpen).length;
   const activeOverlapsCount = SESSION_OVERLAPS.filter((o) => getOverlapState(o)).length;
-  const londonNySegments = getLocalSegments(13, 16, utcOffsetHours);
-
-  const ticks = [0, 3, 6, 9, 12, 15, 18, 21, 24];
 
   return (
     <section className="rounded-xl border border-slate-800/90 bg-slate-950/90 text-slate-100 p-4 sm:p-5 space-y-4 shadow-xl">
@@ -359,115 +340,11 @@ export const MarketSessionsCard: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Segmented View Control */}
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-900 border border-slate-800 text-xs">
-            {(
-              [
-                { id: 'all', label: language === 'fr' ? 'Vue globale' : 'Overview' },
-                { id: 'sessions', label: language === 'fr' ? 'Séances' : 'Sessions' },
-                { id: 'overlaps', label: language === 'fr' ? 'Pics' : 'Peaks' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTabFilter(tab.id)}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTabFilter === tab.id
-                    ? 'bg-slate-800 text-slate-100 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Live Device Clock */}
-          <div className="flex items-center gap-1.5 font-mono text-sm font-bold text-cyan-300 tabular-nums">
-            <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span>{clockStr}</span>
-          </div>
-        </div>
       </div>
 
       {/* SECTION 1: 24H VISUAL TIMELINE + 4 COMPACT SESSION STRIPS */}
       {(activeTabFilter === 'all' || activeTabFilter === 'sessions') && (
         <div className="space-y-3">
-          {/* Compact 24h Market Timeline (Device Local Time) */}
-          <div className="hidden sm:block pt-1 pb-1">
-            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
-              <span>{language === 'fr' ? 'Timeline 24h' : '24h timeline'}</span>
-              <span className="font-mono text-slate-400">
-                {language === 'fr'
-                  ? 'Zone dorée : Londres + New York'
-                  : 'Golden window: London + New York'}
-              </span>
-            </div>
-
-            <div className="relative pl-[88px] pr-2">
-              {/* Hour axis */}
-              <div className="relative h-4 mb-1">
-                {ticks.map((h) => (
-                  <span
-                    key={h}
-                    style={{ left: `${(h / 24) * 100}%` }}
-                    className={`absolute top-0 text-[10px] font-mono tabular-nums text-slate-500 ${
-                      h === 0 ? '' : h === 24 ? '-translate-x-full' : '-translate-x-1/2'
-                    }`}
-                  >
-                    {h.toString().padStart(2, '0')}h
-                  </span>
-                ))}
-              </div>
-
-              {/* Track container */}
-              <div className="relative space-y-1.5">
-                {/* Golden Overlap Background Highlight (London + NY) */}
-                {londonNySegments.map((seg, idx) => (
-                  <div
-                    key={idx}
-                    style={{ left: `${seg.left}%`, width: `${seg.width}%` }}
-                    className="absolute inset-y-0 bg-amber-500/10 border-x border-amber-500/20 pointer-events-none z-0"
-                  />
-                ))}
-
-                {/* Session Rows */}
-                {TRADING_SESSIONS.map((session) => {
-                  const state = getSessionState(session);
-                  const segments = getLocalSegments(session.startUtc, session.endUtc, utcOffsetHours);
-                  return (
-                    <div key={session.id} className="relative h-4 flex items-center">
-                      <span className="absolute -left-[88px] w-[80px] text-right pr-1 text-[11px] font-medium truncate flex items-center justify-end gap-1.5">
-                        <span className={state.isOpen ? 'text-slate-100' : 'text-slate-400'}>{session.name}</span>
-                      </span>
-                      <div className="relative w-full h-2 rounded-sm bg-slate-900/90 overflow-hidden">
-                        {segments.map((seg, idx) => (
-                          <div
-                            key={idx}
-                            style={{ left: `${seg.left}%`, width: `${seg.width}%` }}
-                            className={`absolute inset-y-0 rounded-sm transition-opacity ${session.colorTheme.solidBg} ${
-                              state.isOpen ? 'opacity-90' : 'opacity-30'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Live "Now" Marker Line */}
-                <div
-                  style={{ left: `${nowMarkerPercent}%` }}
-                  className="absolute -top-1.5 -bottom-1 w-px bg-cyan-300 z-10 pointer-events-none shadow-[0_0_8px_rgba(103,232,249,0.85)]"
-                >
-                  <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-cyan-300" />
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* 4 Compact Single-Row Session Summary Strips */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:gap-3 pt-1 border-t border-slate-800/70 sm:border-t-0">
             {TRADING_SESSIONS.map((session) => {

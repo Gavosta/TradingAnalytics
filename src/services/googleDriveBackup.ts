@@ -3,6 +3,7 @@ import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
   auth,
   driveGoogleProvider,
+  driveReconnectProvider,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithCredential,
@@ -124,10 +125,29 @@ export interface DriveBackupFileInfo {
 
 export class DriveAuthError extends Error {
   status: number;
-  constructor(message: string, status = 401) {
+  reason?: string;
+  constructor(message: string, status = 401, reason?: string) {
     super(message);
     this.name = 'DriveAuthError';
     this.status = status;
+    this.reason = reason;
+  }
+}
+
+async function parseDriveApiError(res: Response): Promise<{ reason: string; message: string }> {
+  try {
+    const json = await res.json();
+    const err = json?.error;
+    const reason = String(
+      err?.errors?.[0]?.reason ||
+        err?.details?.[0]?.reason ||
+        err?.status ||
+        ''
+    );
+    const message = String(err?.message || '');
+    return { reason, message };
+  } catch {
+    return { reason: '', message: '' };
   }
 }
 
@@ -275,7 +295,9 @@ export function initDriveAuth(
  * Uses native Android/iOS Credential Manager inside Capacitor APKs and popup on Web/PWA.
  * Must be called from a direct user click/interaction.
  */
-export async function connectGoogleDrive(): Promise<{ user: User; accessToken: string }> {
+export async function connectGoogleDrive(options?: {
+  forceConsent?: boolean;
+}): Promise<{ user: User; accessToken: string }> {
   try {
     isAuthorizingDrive = true;
 
@@ -311,7 +333,8 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
       return { user: userCredential.user, accessToken: cachedDriveAccessToken };
     }
 
-    const result = await signInWithPopup(auth, driveGoogleProvider);
+    const provider = options?.forceConsent ? driveReconnectProvider : driveGoogleProvider;
+    const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Impossible de récupérer le jeton d’accès Google Drive.');
@@ -357,6 +380,7 @@ async function driveFetch(
   headers.set('Authorization', `Bearer ${cachedDriveAccessToken}`);
   const res = await fetch(url, { ...options, headers });
   if (res.status === 401) {
+    const { reason, message } = await parseDriveApiError(res);
     clearDriveAccessToken();
     if (allowSilentRetry) {
       const refreshedToken = await silentRefreshDriveToken(auth.currentUser);
@@ -364,10 +388,41 @@ async function driveFetch(
         return driveFetch(url, options, false);
       }
     }
+    const lower = `${reason} ${message}`.toLowerCase();
+    if (lower.includes('scope') || lower.includes('permission')) {
+      throw new DriveAuthError(
+        "Autorisation Google Drive manquante : reconnectez-vous et cochez la case d'accès Google Drive.",
+        401,
+        'scope_missing'
+      );
+    }
     throw new DriveAuthError(
-      'Votre session Google Drive a expiré. Veuillez vous reconnecter avec Google.',
-      401
+      message
+        ? `Session Google Drive refusée (${message}). Veuillez vous reconnecter.`
+        : 'Votre session Google Drive a expiré. Veuillez vous reconnecter avec Google.',
+      401,
+      reason || 'expired'
     );
+  }
+  if (res.status === 403) {
+    const { reason, message } = await parseDriveApiError(res);
+    const lower = `${reason} ${message}`.toLowerCase();
+    if (lower.includes('accessnotconfigured') || lower.includes('has not been used') || lower.includes('disabled')) {
+      throw new Error(
+        "L'API Google Drive n'est pas activée sur ce projet Google Cloud. Activez « Google Drive API » dans la console Google Cloud."
+      );
+    }
+    if (lower.includes('scope') || lower.includes('insufficient')) {
+      clearDriveAccessToken();
+      throw new DriveAuthError(
+        "Autorisation Google Drive insuffisante : reconnectez-vous et cochez l'accès Google Drive.",
+        403,
+        'scope_missing'
+      );
+    }
+    if (message) {
+      throw new Error(`Accès Google Drive refusé (403) : ${message}`);
+    }
   }
   return res;
 }

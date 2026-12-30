@@ -41,6 +41,178 @@ interface TaxOptimizationSectionProps {
   onChangeHoldInitialCapital?: (val: number) => void;
 }
 
+type TaxRegionId = 'ca' | 'us' | 'eu';
+
+interface TaxRegionPreset {
+  id: TaxRegionId;
+  flag: string;
+  labelFr: string;
+  labelEn: string;
+  currencyCode: 'CAD' | 'USD' | 'EUR';
+  currencySymbol: string;
+  capitalGainsTaxRate: number;
+  capitalGainsLabelFr: string;
+  capitalGainsLabelEn: string;
+  lombardRate: number;
+  loanLabelFr: string;
+  loanLabelEn: string;
+  corporateTaxRate: number;
+  corporateTaxLabelFr: string;
+  corporateTaxLabelEn: string;
+  marginalTaxRate: number;
+  socialTaxRate: number;
+  shelteredTitleFr: string;
+  shelteredTitleEn: string;
+  shelteredDescFr: string;
+  shelteredDescEn: string;
+  holdingTitleFr: string;
+  holdingTitleEn: string;
+  holdingDescFr: string;
+  holdingDescEn: string;
+  realEstateTitleFr: string;
+  realEstateTitleEn: string;
+  realEstateDescFr: string;
+  realEstateDescEn: string;
+  retirementTitleFr: string;
+  retirementTitleEn: string;
+  retirementDescFr: string;
+  retirementDescEn: string;
+  estateTitleFr: string;
+  estateTitleEn: string;
+  estateDescFr: string;
+  estateDescEn: string;
+  cryptoDescFr: string;
+  cryptoDescEn: string;
+}
+
+const TAX_REGIONS: Record<TaxRegionId, TaxRegionPreset> = {
+  ca: {
+    id: 'ca',
+    flag: '🇨🇦',
+    labelFr: 'Canada / Québec',
+    labelEn: 'Canada / Quebec',
+    currencyCode: 'CAD',
+    currencySymbol: '$',
+    capitalGainsTaxRate: 26.7,
+    capitalGainsLabelFr: 'Gains en capital effectif (50% inclus)',
+    capitalGainsLabelEn: 'Effective Capital Gains (50% inclusion)',
+    lombardRate: 5.5,
+    loanLabelFr: 'Taux Marge / Prêt sur titres (%)',
+    loanLabelEn: 'Margin / Asset-Backed Loan Rate (%)',
+    corporateTaxRate: 12.2,
+    corporateTaxLabelFr: 'Impôt Société PME (DPE Féd. + QC) (%)',
+    corporateTaxLabelEn: 'Small Business Corp Tax (Fed + QC) (%)',
+    marginalTaxRate: 47.5,
+    socialTaxRate: 0,
+    shelteredTitleFr: 'Maximiser CELI, REER & CELIAPP',
+    shelteredTitleEn: 'Max Out TFSA, RRSP & FHSA',
+    shelteredDescFr: 'Croissance et retraits libres d’impôt dans le CELI, déduction fiscale immédiate dans le REER et le CELIAPP.',
+    shelteredDescEn: 'Tax-free compounding and withdrawals in TFSA; immediate income tax deductions in RRSP and FHSA.',
+    holdingTitleFr: 'Société par actions / Holding (Inc.)',
+    holdingTitleEn: 'Canadian Corporation / Holding (Inc.)',
+    holdingDescFr: 'Reporter l’impôt personnel en réinvestissant les bénéfices actifs (12,2 % PME) avant versement en dividende.',
+    holdingDescEn: 'Defer personal tax by reinvesting active profits (12.2% SBD) before paying personal dividends.',
+    realEstateTitleFr: 'Immobilier Locatif & DPA (CCA)',
+    realEstateTitleEn: 'Rental Real Estate & CCA Depreciation',
+    realEstateDescFr: 'Déduire les intérêts hypothécaires, frais et la déduction pour amortissement (DPA) pour réduire le revenu locatif imposable.',
+    realEstateDescEn: 'Deduct mortgage interest, expenses, and Capital Cost Allowance (CCA) to reduce taxable rental income.',
+    retirementTitleFr: 'Cotisations REER Déductibles',
+    retirementTitleEn: 'Tax-Deductible RRSP Contributions',
+    retirementDescFr: 'Jusqu’à 18 % du revenu gagné déduit directement de votre tranche marginale d’imposition (fédéral + provincial).',
+    retirementDescEn: 'Up to 18% of earned income deducted directly against your combined federal + provincial marginal bracket.',
+    estateTitleFr: 'Fiducie Familiale & Gel Successoral',
+    estateTitleEn: 'Family Trust & Estate Freeze',
+    estateDescFr: 'Figer la valeur des actions pour transférer la croissance future aux héritiers et planifier la disposition réputée au décès.',
+    estateDescEn: 'Freeze share value to shift future growth to heirs and mitigate deemed disposition tax at death.',
+    cryptoDescFr: 'Déclarer les dispositions au coût moyen pondéré (PBR) et utiliser les pertes en capital pour compenser les gains (sur 3 ans antérieurs ou report illimité).',
+    cryptoDescEn: 'Track Adjusted Cost Base (ACB) and carry capital losses back 3 years or forward indefinitely against gains.',
+  },
+  us: {
+    id: 'us',
+    flag: '🇺🇸',
+    labelFr: 'États-Unis',
+    labelEn: 'United States',
+    currencyCode: 'USD',
+    currencySymbol: '$',
+    capitalGainsTaxRate: 20,
+    capitalGainsLabelFr: 'Gains en capital long terme (LTCG)',
+    capitalGainsLabelEn: 'Long-Term Capital Gains (LTCG)',
+    lombardRate: 5.5,
+    loanLabelFr: 'Taux SBLOC / Marge sur titres (%)',
+    loanLabelEn: 'SBLOC / Margin Loan Rate (%)',
+    corporateTaxRate: 21,
+    corporateTaxLabelFr: 'Impôt Société C-Corp Fédéral (%)',
+    corporateTaxLabelEn: 'Federal C-Corp Tax Rate (%)',
+    marginalTaxRate: 32,
+    socialTaxRate: 0,
+    shelteredTitleFr: 'Maximiser Roth IRA, 401(k) & HSA',
+    shelteredTitleEn: 'Max Out Roth IRA, 401(k) & HSA',
+    shelteredDescFr: 'Croissance et retraits à 0 % d’impôt dans le Roth IRA/HSA ; report d’impôt immédiat dans le 401(k) traditionnel.',
+    shelteredDescEn: 'Tax-free growth and withdrawals in Roth IRA/HSA; immediate pre-tax deferral in traditional 401(k).',
+    holdingTitleFr: 'Structure LLC / S-Corp / C-Corp',
+    holdingTitleEn: 'LLC / S-Corp / C-Corp Structuring',
+    holdingDescFr: 'Optimiser la rémunération (S-Corp), la déductibilité des frais et le taux fédéral C-Corp à 21 %.',
+    holdingDescEn: 'Optimize payroll/distributions (S-Corp), business deductions, and the 21% federal C-Corp rate.',
+    realEstateTitleFr: 'Amortissement 27,5 ans & 1031 Exchange',
+    realEstateTitleEn: '27.5-Year Depreciation & 1031 Exchange',
+    realEstateDescFr: 'Amortir l’immeuble résidentiel sur 27,5 ans et reporter l’impôt sur la plus-value via un échange 1031.',
+    realEstateDescEn: 'Depreciate residential property over 27.5 years and defer capital gains via a like-kind 1031 Exchange.',
+    retirementTitleFr: 'Plafonds 401(k) & Backdoor Roth IRA',
+    retirementTitleEn: '401(k) Deferrals & Backdoor Roth IRA',
+    retirementDescFr: 'Réduire le revenu imposable via le 401(k) et profiter du Backdoor Roth pour les hauts revenus.',
+    retirementDescEn: 'Lower taxable income with pre-tax 401(k) contributions and use Backdoor Roth conversions.',
+    estateTitleFr: 'Step-Up in Basis & Exclusion Fédérale',
+    estateTitleEn: 'Step-Up in Basis & Estate Exemption',
+    estateDescFr: 'À la succession, la base fiscale des actifs est réévaluée à la valeur du jour, effaçant les plus-values latentes.',
+    estateDescEn: 'Assets reset to fair market value at death, eliminating unrealized capital gains for heirs.',
+    cryptoDescFr: 'Conserver > 1 an pour bénéficier du taux LTCG (0–20 %) au lieu du taux ordinaire court terme, et récolter les pertes fiscales.',
+    cryptoDescEn: 'Hold > 1 year for long-term capital gains rates (0–20%) and harvest unrealized losses before Dec 31.',
+  },
+  eu: {
+    id: 'eu',
+    flag: '🇪🇺',
+    labelFr: 'Europe / France',
+    labelEn: 'Europe / France',
+    currencyCode: 'EUR',
+    currencySymbol: '€',
+    capitalGainsTaxRate: 30,
+    capitalGainsLabelFr: 'Flat Tax / PFU (France / UE moy.)',
+    capitalGainsLabelEn: 'Flat Tax / PFU (France / EU avg.)',
+    lombardRate: 3.5,
+    loanLabelFr: 'Taux Emprunt Lombard (%)',
+    loanLabelEn: 'Lombard Loan Rate (%)',
+    corporateTaxRate: 15,
+    corporateTaxLabelFr: 'Impôt Sociétés Holding (IS réduit) (%)',
+    corporateTaxLabelEn: 'Holding Corporate Tax (Reduced IS) (%)',
+    marginalTaxRate: 30,
+    socialTaxRate: 17.2,
+    shelteredTitleFr: 'PEA (Plafond 150 000 €) & Assurance-Vie',
+    shelteredTitleEn: 'PEA (€150,000 Cap) & Life Insurance',
+    shelteredDescFr: 'Exonération d’impôt sur le revenu après 5 ans sur le PEA (seuls les prélèvements sociaux de 17,2 % restent).',
+    shelteredDescEn: 'Income tax exemption after 5 years inside PEA (only social charges apply).',
+    holdingTitleFr: 'Holding Patrimoniale (SASU / SPF)',
+    holdingTitleEn: 'Holding Company (SASU / SPF)',
+    holdingDescFr: 'Isoler les gains pour réinvestir à 100 % brut à l’IS (15 % réduit / 25 % normal) sans flat tax immédiate.',
+    holdingDescEn: 'Retain profits inside a corporate holding to reinvest gross without immediate personal flat tax.',
+    realEstateTitleFr: 'LMNP au Réel / SCI à l’IS',
+    realEstateTitleEn: 'Furnished Rental (LMNP) / Corporate Property',
+    realEstateDescFr: 'Amortir comptablement le bâti et le mobilier pour réduire fortement l’imposition sur les loyers.',
+    realEstateDescEn: 'Depreciate building and furniture to shield rental cash flow from immediate income tax.',
+    retirementTitleFr: 'Versements PER Déductibles',
+    retirementTitleEn: 'Tax-Deductible Pension (PER)',
+    retirementDescFr: 'Déduire jusqu’à 10 % des revenus professionnels de son assiette d’impôt sur le revenu.',
+    retirementDescEn: 'Deduct eligible pension contributions from your marginal income tax bracket.',
+    estateTitleFr: 'Démembrement & Donation (100 000 € / 15 ans)',
+    estateTitleEn: 'Usufruct Split & Periodic Gifting (€100k / 15 yrs)',
+    estateDescFr: 'Donner la nue-propriété avec décote et profiter de l’abattement de 100 000 € par parent et par enfant tous les 15 ans.',
+    estateDescEn: 'Transfer bare ownership at a discount and use the €100k allowance per parent per child every 15 years.',
+    cryptoDescFr: 'Donner des cryptos valorisées à un proche avant la vente pour purger la plus-value latente selon le cadre applicable.',
+    cryptoDescEn: 'Review local EU gifting rules before liquidation to legally optimize unrealized crypto gains.',
+  },
+};
+
+const TAX_REGION_STORAGE_KEY = 'trading_app_tax_region_v1';
+
 export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
   activeTab: controlledActiveTab,
   onChangeActiveTab,
@@ -76,10 +248,23 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
     else setLocalCashNeeded(val);
   };
 
+  // Active Fiscal Region (Canada/QC, US, Europe/FR)
+  const [taxRegion, setTaxRegion] = useState<TaxRegionId>(() => {
+    try {
+      const saved = localStorage.getItem(TAX_REGION_STORAGE_KEY);
+      if (saved === 'ca' || saved === 'us' || saved === 'eu') return saved;
+    } catch {
+      // ignore
+    }
+    return 'ca';
+  });
+
+  const activeRegion = TAX_REGIONS[taxRegion];
+
   const [annualAssetReturn, setAnnualAssetReturn] = useState<number>(8);
-  const [lombardRate, setLombardRate] = useState<number>(3.5);
+  const [lombardRate, setLombardRate] = useState<number>(TAX_REGIONS[taxRegion].lombardRate);
   const [simYears, setSimYears] = useState<number>(5);
-  const [capitalGainsTaxRate, setCapitalGainsTaxRate] = useState<number>(30); // 30% Flat tax
+  const [capitalGainsTaxRate, setCapitalGainsTaxRate] = useState<number>(TAX_REGIONS[taxRegion].capitalGainsTaxRate);
 
   // Simulator 2: Holding Company vs Individual (Compound Tax Deferral)
   const [localHoldInitialCapital, setLocalHoldInitialCapital] = useState<number>(100000);
@@ -91,12 +276,35 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
 
   const [holdAnnualGain, setHoldAnnualGain] = useState<number>(12);
   const [holdYears, setHoldYears] = useState<number>(10);
-  const [holdCorporateTaxRate, setHoldCorporateTaxRate] = useState<number>(15); // 15% reduced IS up to $42.5k or avg 25%
+  const [holdCorporateTaxRate, setHoldCorporateTaxRate] = useState<number>(TAX_REGIONS[taxRegion].corporateTaxRate);
 
-  // Simulator 3: LMNP (Real estate depreciation) vs Bare Rental (Location Nue)
+  // Simulator 3: Real estate depreciation vs Bare Rental
   const [propertyPrice, setPropertyPrice] = useState<number>(200000);
   const [annualRent, setAnnualRent] = useState<number>(12000);
-  const [marginalTaxRate, setMarginalTaxRate] = useState<number>(30); // TMI (e.g., 30% + 17.2% PS = 47.2%)
+  const [marginalTaxRate, setMarginalTaxRate] = useState<number>(TAX_REGIONS[taxRegion].marginalTaxRate);
+
+  const handleSelectRegion = (nextId: TaxRegionId) => {
+    const preset = TAX_REGIONS[nextId];
+    setTaxRegion(nextId);
+    setLombardRate(preset.lombardRate);
+    setCapitalGainsTaxRate(preset.capitalGainsTaxRate);
+    setHoldCorporateTaxRate(preset.corporateTaxRate);
+    setMarginalTaxRate(preset.marginalTaxRate);
+    try {
+      localStorage.setItem(TAX_REGION_STORAGE_KEY, nextId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const formatMoney = (amount: number, showSign = false): string => {
+    const rounded = Math.round(amount);
+    const absStr = Math.abs(rounded).toLocaleString(language === 'fr' ? 'fr-FR' : 'en-US');
+    const sign = rounded < 0 ? '-' : showSign && rounded > 0 ? '+' : '';
+    if (activeRegion.currencyCode === 'EUR') return `${sign}${absStr} €`;
+    if (activeRegion.currencyCode === 'CAD') return `${sign}${absStr} $ CA`;
+    return `${sign}$${absStr}`;
+  };
 
   // Checklist state
   const [localCheckedItems, setLocalCheckedItems] = useState<Record<string, boolean>>(() => {
@@ -148,68 +356,72 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
   const holdingFinalCapital = holdInitialCapital * Math.pow(1 + holdingNetRate, holdYears);
   const holdingAdvantage = holdingFinalCapital - individualFinalCapital;
 
-  // Calculations for Simulator 3: LMNP vs Location Nue
-  // Location Nue: Taxed at TMI + 17.2% PS = (marginalTaxRate + 17.2)% on rent minus minor charges
-  const totalTaxRateNue = (marginalTaxRate + 17.2) / 100;
+  // Calculations for Simulator 3: Rental Depreciation vs Standard Rental
+  const totalTaxRateNue = (marginalTaxRate + activeRegion.socialTaxRate) / 100;
   const annualTaxNue = annualRent * totalTaxRateNue;
   const tenYearTaxNue = annualTaxNue * 10;
-  // LMNP: Real accounting depreciation (85% of property amortized over 25-30 years = ~3.4%/year + furniture 10%)
   const annualDepreciation = (propertyPrice * 0.85) / 25 + (10000 / 7);
-  const taxableProfitLMNP = Math.max(0, annualRent - annualDepreciation - 2000); // $2,000 expenses
+  const taxableProfitLMNP = Math.max(0, annualRent - annualDepreciation - 2000);
   const annualTaxLMNP = taxableProfitLMNP * totalTaxRateNue;
   const tenYearTaxLMNP = annualTaxLMNP * 10;
   const realEstateTaxSaved = tenYearTaxNue - tenYearTaxLMNP;
 
-  // Checklist items
+  // Checklist items adapted to the active fiscal region
   const CHECKLIST_ITEMS = [
     {
       id: 'chk_holding',
       category: language === 'fr' ? 'Structures' : 'Corporate',
-      title: language === 'fr' ? 'Création d’une Holding Patrimoniale (SASU / SPF / LLC)' : 'Creation of a Holding Company',
-      desc: language === 'fr' ? 'Isoler les gains de trading/business pour réinvestir à 100% brut sans flat tax personnelle immédiate.' : 'Isolate trading & business profits to reinvest 100% gross without personal flat tax.'
+      title: language === 'fr' ? activeRegion.holdingTitleFr : activeRegion.holdingTitleEn,
+      desc: language === 'fr' ? activeRegion.holdingDescFr : activeRegion.holdingDescEn,
     },
     {
       id: 'chk_pea',
       category: language === 'fr' ? 'Enveloppes' : 'Tax-Sheltered',
-      title: language === 'fr' ? 'Ouverture d’un Compte Exonéré (Plafond $150,000)' : 'Maxing Out Tax-Advantaged Accounts (PEA / ISA / Roth IRA)',
-      desc: language === 'fr' ? 'Exonération totale d’impôt sur le revenu après 5 ans (seuls les prélèvements sociaux restent).' : 'Total income tax exemption on long-term capital gains and dividends.'
+      title: language === 'fr' ? activeRegion.shelteredTitleFr : activeRegion.shelteredTitleEn,
+      desc: language === 'fr' ? activeRegion.shelteredDescFr : activeRegion.shelteredDescEn,
     },
     {
       id: 'chk_lmnp',
       category: language === 'fr' ? 'Immobilier' : 'Real Estate',
-      title: language === 'fr' ? 'Investissement Immobilier avec Amortissement Réel' : 'Real Estate Depreciation (Cost Segregation)',
-      desc: language === 'fr' ? 'Amortir comptablement les murs et le mobilier pour percevoir des loyers à $0 d’impôt pendant 15-20 ans.' : 'Write off property value and furniture over time to receive tax-free rental income.'
+      title: language === 'fr' ? activeRegion.realEstateTitleFr : activeRegion.realEstateTitleEn,
+      desc: language === 'fr' ? activeRegion.realEstateDescFr : activeRegion.realEstateDescEn,
     },
     {
       id: 'chk_lombard',
       category: language === 'fr' ? 'Crédit' : 'Credit',
-      title: language === 'fr' ? 'Mise en place d’un Prêt Lombard / Gage d’Actifs' : 'Lombard Loan / Asset-Backed Borrowing',
-      desc: language === 'fr' ? 'Emprunter contre son portefeuille d’actions ou d’or pour financer son train de vie (la dette est non-imposable à 0%).' : 'Borrow against your equities or gold portfolio for liquidity rather than selling assets.'
+      title: language === 'fr' ? 'Mise en place d’un Prêt garanti par Actifs' : 'Asset-Backed Loan / Credit Line',
+      desc:
+        language === 'fr'
+          ? 'Emprunter contre son portefeuille d’actions ou d’or pour financer un besoin de liquidité sans déclencher de vente imposable.'
+          : 'Borrow against your equities or gold portfolio for liquidity rather than triggering a taxable sale.',
     },
     {
       id: 'chk_loss_harvest',
       category: language === 'fr' ? 'Trading' : 'Trading',
       title: language === 'fr' ? 'Tax-Loss Harvesting en Fin d’Année' : 'Year-End Tax-Loss Harvesting',
-      desc: language === 'fr' ? 'Clôturer tactiquement les positions perdantes pour effacer les plus-values imposables de l’année.' : 'Strategically harvest realized losses to offset taxable capital gains before fiscal year end.'
+      desc:
+        language === 'fr'
+          ? 'Clôturer tactiquement les positions perdantes pour compenser les gains en capital imposables de l’année.'
+          : 'Strategically harvest realized losses to offset taxable capital gains before fiscal year end.',
     },
     {
       id: 'chk_per',
       category: language === 'fr' ? 'Retraite' : 'Retirement',
-      title: language === 'fr' ? 'Optimisation Épargne Retraite Déductible' : 'Tax-Deductible Pension / 401(k) / IRA Contributions',
-      desc: language === 'fr' ? 'Déduire jusqu’à 10% de ses revenus professionnels de son assiette d’impôt sur le revenu.' : 'Deduct contributions from gross taxable income at your marginal bracket.'
+      title: language === 'fr' ? activeRegion.retirementTitleFr : activeRegion.retirementTitleEn,
+      desc: language === 'fr' ? activeRegion.retirementDescFr : activeRegion.retirementDescEn,
     },
     {
       id: 'chk_donation',
       category: language === 'fr' ? 'Succession' : 'Estate',
-      title: language === 'fr' ? 'Démembrement & Donation Périodique' : 'Usufruct Split & Periodic Wealth Gifting',
-      desc: language === 'fr' ? 'Donner la nue-propriété avec décote et purger l’impôt sur les successions ($100k par enfant tous les 15 ans).' : 'Gift bare ownership with age-based valuation discounts to legally purge inheritance taxes.'
+      title: language === 'fr' ? activeRegion.estateTitleFr : activeRegion.estateTitleEn,
+      desc: language === 'fr' ? activeRegion.estateDescFr : activeRegion.estateDescEn,
     },
     {
       id: 'chk_crypto_purge',
-      category: language === 'fr' ? 'Crypto' : 'Crypto',
-      title: language === 'fr' ? 'Purger les Plus-Values Crypto par Don-Cession' : 'Crypto Capital Gain Purging via Donation',
-      desc: language === 'fr' ? 'Donner des cryptos valorisées à un proche avant la vente : la plus-value latente est légalement effacée ($0 d’impôt pour le bénéficiaire).' : 'Gift appreciated crypto before liquidating: the unrealized gain is legally reset to current fair market value.'
-    }
+      category: 'Crypto',
+      title: language === 'fr' ? 'Optimisation Fiscale Crypto' : 'Crypto Tax Optimization',
+      desc: language === 'fr' ? activeRegion.cryptoDescFr : activeRegion.cryptoDescEn,
+    },
   ];
 
   const completedCount = Object.values(checkedItems).filter(Boolean).length;
@@ -217,6 +429,35 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
 
   return (
     <div className="w-full space-y-4 sm:space-y-6">
+      {/* Fiscal Region Selector Bar */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 sm:p-3.5 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 mr-1">
+          <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
+          <span>{language === 'fr' ? 'Juridiction fiscale :' : 'Tax Jurisdiction:'}</span>
+        </span>
+        <div className="inline-flex flex-wrap items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+          {(['ca', 'us', 'eu'] as TaxRegionId[]).map((id) => {
+            const r = TAX_REGIONS[id];
+            const isSelected = taxRegion === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSelectRegion(id)}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  isSelected
+                    ? 'bg-cyan-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+                }`}
+              >
+                <span>{r.flag}</span>
+                <span>{language === 'fr' ? r.labelFr : r.labelEn}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Navigation Sub-Tabs */}
       <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs overflow-x-auto no-scrollbar gap-1">
         <button
@@ -662,13 +903,13 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                   </h3>
                   <p className="text-xs text-slate-400">
                     {language === 'fr'
-                      ? 'Comparez l’impact d’un emprunt collatéralisé à taux bas vs la vente d’actifs soumise à la Flat Tax (30%).'
-                      : 'Compare taking a low-interest Lombard loan vs selling assets subject to immediate 30% capital gains tax.'}
+                      ? `Comparez l’impact d’un emprunt collatéralisé (${lombardRate}%) vs la vente d’actifs soumise à l’impôt (${capitalGainsTaxRate}% — ${activeRegion.labelFr}).`
+                      : `Compare taking a collateralized loan (${lombardRate}%) vs selling assets subject to ${capitalGainsTaxRate}% tax (${activeRegion.labelEn}).`}
                   </p>
                 </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-xs font-mono font-bold">
-                {language === 'fr' ? 'Stratégie Milliardaire' : 'Billionaire Strategy'}
+                {activeRegion.flag} {activeRegion.currencyCode}
               </span>
             </div>
 
@@ -678,7 +919,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 <div>
                   <div className="flex justify-between font-bold text-slate-300 mb-1">
                     <span>{language === 'fr' ? "Valeur du Portefeuille d'Actifs" : 'Asset Portfolio Value'}</span>
-                    <span className="text-cyan-400 font-mono">${assetValue.toLocaleString()}</span>
+                    <span className="text-cyan-400 font-mono">{formatMoney(assetValue)}</span>
                   </div>
                   <input
                     type="range"
@@ -694,7 +935,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 <div>
                   <div className="flex justify-between font-bold text-slate-300 mb-1">
                     <span>{language === 'fr' ? 'Besoin de Liquidité (Cash)' : 'Liquidity / Cash Needed'}</span>
-                    <span className="text-emerald-400 font-mono">${cashNeeded.toLocaleString()}</span>
+                    <span className="text-emerald-400 font-mono">{formatMoney(cashNeeded)}</span>
                   </div>
                   <input
                     type="range"
@@ -726,7 +967,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                   </div>
                   <div>
                     <label className="block text-slate-400 font-medium mb-1">
-                      {language === 'fr' ? 'Taux Emprunt Lombard (%)' : 'Lombard Interest Rate (%)'}
+                      {language === 'fr' ? activeRegion.loanLabelFr : activeRegion.loanLabelEn}
                     </label>
                     <input
                       type="number"
@@ -754,10 +995,11 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                   </div>
                   <div>
                     <label className="block text-slate-400 font-medium mb-1">
-                      {language === 'fr' ? 'Flat Tax / Impôt Vente (%)' : 'Capital Gains Tax Rate (%)'}
+                      {language === 'fr' ? `${activeRegion.capitalGainsLabelFr} (%)` : `${activeRegion.capitalGainsLabelEn} (%)`}
                     </label>
                     <input
                       type="number"
+                      step="0.1"
                       value={capitalGainsTaxRate}
                       onChange={(e) => setCapitalGainsTaxRate(Number(e.target.value))}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono"
@@ -775,16 +1017,16 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                       {language === 'fr' ? "Option A : Vendre l'Actif" : 'Option A: Sell Asset for Cash'}
                     </span>
                     <div className="text-xl sm:text-2xl font-black text-white font-mono">
-                      ${Math.round(portfolioAfterYearsIfSold).toLocaleString()}
+                      {formatMoney(portfolioAfterYearsIfSold)}
                     </div>
                     <div className="text-xs text-rose-200/80 space-y-1 pt-1 border-t border-rose-500/20">
                       <div>
                         {language === 'fr' ? 'Impôt immédiat perdu : ' : 'Immediate Tax Paid: '}
-                        <strong>-${Math.round(taxPaidOnSale).toLocaleString()}</strong>
+                        <strong>-{formatMoney(taxPaidOnSale)}</strong>
                       </div>
                       <div>
                         {language === 'fr' ? 'Capital restant qui travaille : ' : 'Remaining Invested Capital: '}
-                        <strong>${(assetValue - cashNeeded).toLocaleString()}</strong>
+                        <strong>{formatMoney(assetValue - cashNeeded)}</strong>
                       </div>
                     </div>
                   </div>
@@ -795,20 +1037,20 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                       {language === 'fr' ? 'Option B : Buy & Borrow' : 'Option B: Buy & Borrow (0% Tax)'}
                     </span>
                     <div className="text-xl sm:text-2xl font-black text-emerald-300 font-mono">
-                      ${Math.round(netWealthBorrowing).toLocaleString()}
+                      {formatMoney(netWealthBorrowing)}
                     </div>
                     <div className="text-xs text-emerald-200/80 space-y-1 pt-1 border-t border-emerald-500/20">
                       <div>
                         {language === 'fr' ? 'Impôt sur le cash : ' : 'Tax on Cash Extracted: '}
-                        <strong>{language === 'fr' ? '$0 (Dette non-imposable)' : '$0 (Debt is Non-Taxable)'}</strong>
+                        <strong>{formatMoney(0)} ({language === 'fr' ? 'Dette non-imposable' : 'Non-Taxable Debt'})</strong>
                       </div>
                       <div>
                         {language === 'fr' ? "Intérêts d'emprunt payés : " : 'Total Loan Interest Paid: '}
-                        <strong>-${Math.round(totalInterestPaid).toLocaleString()}</strong>
+                        <strong>-{formatMoney(totalInterestPaid)}</strong>
                       </div>
                       <div>
                         {language === 'fr' ? 'Capital initial intact : ' : 'Compounding Asset Base: '}
-                        <strong>${assetValue.toLocaleString()}</strong>
+                        <strong>{formatMoney(assetValue)}</strong>
                       </div>
                     </div>
                   </div>
@@ -821,7 +1063,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                       {language === 'fr' ? 'Gain Net de Patrimoine (Grâce à l’Emprunt) :' : 'Net Wealth Advantage (Via Collateralized Debt):'}
                     </span>
                     <div className="text-2xl sm:text-3xl font-black text-white font-mono">
-                      +${Math.round(wealthAdvantageBorrowing).toLocaleString()}
+                      {formatMoney(wealthAdvantageBorrowing, true)}
                     </div>
                   </div>
                   <div className="p-3 bg-emerald-500/20 rounded-xl text-emerald-300 border border-emerald-500/40 shrink-0">
@@ -845,13 +1087,13 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                   </h3>
                   <p className="text-xs text-slate-400">
                     {language === 'fr'
-                      ? 'Découvrez l’effet multiplicateur d’une holding : réinvestir 100% de la trésorerie brute au lieu de subir la Flat Tax (30%) chaque année.'
-                      : 'See the massive divergence over 10-20 years when reinvesting gross profits inside a corporate holding.'}
+                      ? `Comparez la capitalisation en société (${holdCorporateTaxRate}%) vs en personnel (${capitalGainsTaxRate}%) selon ${activeRegion.labelFr}.`
+                      : `Compare compounding inside a corporation (${holdCorporateTaxRate}%) vs personally (${capitalGainsTaxRate}%) for ${activeRegion.labelEn}.`}
                   </p>
                 </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-mono font-bold">
-                {language === 'fr' ? 'Effet Boule de Neige' : 'Snowball Effect'}
+                {activeRegion.flag} {activeRegion.currencyCode}
               </span>
             </div>
 
@@ -860,7 +1102,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 <div>
                   <div className="flex justify-between font-bold text-slate-300 mb-1">
                     <span>{language === 'fr' ? 'Capital Initial de Départ' : 'Initial Starting Capital'}</span>
-                    <span className="text-cyan-400 font-mono">${holdInitialCapital.toLocaleString()}</span>
+                    <span className="text-cyan-400 font-mono">{formatMoney(holdInitialCapital)}</span>
                   </div>
                   <input
                     type="range"
@@ -905,10 +1147,11 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                   </div>
                   <div>
                     <label className="block text-slate-400 font-medium mb-1">
-                      {language === 'fr' ? 'Impôt Sociétés Holding (%)' : 'Corporate Tax Rate (%)'}
+                      {language === 'fr' ? activeRegion.corporateTaxLabelFr : activeRegion.corporateTaxLabelEn}
                     </label>
                     <input
                       type="number"
+                      step="0.1"
                       value={holdCorporateTaxRate}
                       onChange={(e) => setHoldCorporateTaxRate(Number(e.target.value))}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono"
@@ -921,28 +1164,30 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="bg-slate-950 border border-rose-500/40 rounded-xl p-4 space-y-2">
                     <span className="text-xs font-mono font-bold text-rose-300 uppercase block">
-                      {language === 'fr' ? 'Particulier (Flat-Tax 30%)' : 'Individual (Annual 30% Tax Drag)'}
+                      {language === 'fr'
+                        ? `Particulier (Impôt ${capitalGainsTaxRate}%)`
+                        : `Individual (Annual ${capitalGainsTaxRate}% Tax Drag)`}
                     </span>
                     <div className="text-xl sm:text-2xl font-black text-white font-mono">
-                      ${Math.round(individualFinalCapital).toLocaleString()}
+                      {formatMoney(individualFinalCapital)}
                     </div>
                     <p className="text-[11px] text-slate-400">
                       {language === 'fr'
-                        ? `Rendement net annuel composé rogné à ${(holdAnnualGain * 0.7).toFixed(1)}% à cause des ponctions fiscales annuelles.`
-                        : `Net compound annual return reduced to ${(holdAnnualGain * 0.7).toFixed(1)}% due to yearly tax friction.`}
+                        ? `Rendement net annuel composé rogné à ${(holdAnnualGain * (1 - capitalGainsTaxRate / 100)).toFixed(1)}% à cause des ponctions fiscales annuelles.`
+                        : `Net compound annual return reduced to ${(holdAnnualGain * (1 - capitalGainsTaxRate / 100)).toFixed(1)}% due to yearly tax friction.`}
                     </p>
                   </div>
 
                   <div className="bg-cyan-950/40 border border-cyan-500/50 rounded-xl p-4 space-y-2 shadow-[0_0_20px_rgba(6,182,212,0.15)]">
                     <span className="text-xs font-mono font-bold text-cyan-300 uppercase block">
-                      {language === 'fr' ? 'Holding (Réinvestissement Brut)' : 'Corporate Wrapper (Gross Reinvestment)'}
+                      {language === 'fr' ? `Société / Holding (${holdCorporateTaxRate}%)` : `Corporate Wrapper (${holdCorporateTaxRate}%)`}
                     </span>
                     <div className="text-xl sm:text-2xl font-black text-cyan-300 font-mono">
-                      ${Math.round(holdingFinalCapital).toLocaleString()}
+                      {formatMoney(holdingFinalCapital)}
                     </div>
                     <p className="text-[11px] text-cyan-200/80">
                       {language === 'fr'
-                        ? `Rendement net composé conservé à ${(holdAnnualGain * (1 - holdCorporateTaxRate / 100)).toFixed(1)}% à l'intérieur de la holding.`
+                        ? `Rendement net composé conservé à ${(holdAnnualGain * (1 - holdCorporateTaxRate / 100)).toFixed(1)}% à l'intérieur de la société.`
                         : `Net compound return sustained at ${(holdAnnualGain * (1 - holdCorporateTaxRate / 100)).toFixed(1)}% inside the corporate structure.`}
                     </p>
                   </div>
@@ -951,10 +1196,10 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 <div className="bg-gradient-to-r from-cyan-900/60 to-blue-900/60 border border-cyan-500/50 rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="text-xs uppercase font-mono text-cyan-300 font-bold block">
-                      {language === 'fr' ? 'Surplus de Capital Généré par la Holding :' : 'Extra Capital Generated by Corporate Wrapper:'}
+                      {language === 'fr' ? 'Surplus de Capital Généré par la Société :' : 'Extra Capital Generated by Corporate Wrapper:'}
                     </span>
                     <div className="text-2xl sm:text-3xl font-black text-white font-mono">
-                      +${Math.round(holdingAdvantage).toLocaleString()}
+                      {formatMoney(holdingAdvantage, true)}
                     </div>
                   </div>
                   <div className="p-3 bg-cyan-500/20 rounded-xl text-cyan-300 border border-cyan-500/40 shrink-0">
@@ -1199,62 +1444,126 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <span className="text-xs font-mono font-bold text-amber-300 uppercase block">
-                  {language === 'fr' ? '1. Démembrement de Propriété' : '1. Split Usufruct & Bare Ownership'}
-                </span>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {language === 'fr' ? (
-                    <>
-                      Vous donnez la <strong>Nue-Propriété</strong> de vos biens ou parts de holding à vos enfants et conservez <strong>l'Usufruit</strong> (les revenus). 
-                      La valeur transmise bénéficie d'une décote légale (ex: 50% à 51 ans). Au décès, l'usufruit rejoint la nue-propriété <strong>sans AUCUN impôt supplémentaire</strong> !
-                    </>
-                  ) : (
-                    <>
-                      Transfer <strong>Bare Ownership</strong> of properties or holding shares to heirs while retaining the <strong>Usufruct</strong> (income). 
-                      The taxable gift value is heavily discounted. At death, full ownership reunites with <strong>$0 extra estate tax</strong>!
-                    </>
-                  )}
-                </p>
-              </div>
+              {taxRegion === 'ca' ? (
+                <>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-amber-300 uppercase block">
+                      {language === 'fr' ? '1. Gel Successoral' : '1. Estate Freeze'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr'
+                        ? 'Convertir les actions ordinaires en actions privilégiées à valeur fixe afin de transférer toute la croissance future aux héritiers ou à une fiducie.'
+                        : 'Convert common shares into fixed-value preferred shares so future growth accrues to heirs or a family trust.'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-emerald-300 uppercase block">
+                      {language === 'fr' ? '2. Disposition Réputée & Exonération' : '2. Deemed Disposition & LCGE'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr'
+                        ? 'Au Canada, le décès déclenche une disposition réputée des actifs (hors roulement au conjoint). Planifier avec la résidence principale et l’ECGC pour PME admissibles.'
+                        : 'At death, Canada triggers a deemed disposition (unless rolled over to a spouse). Use the principal residence exemption and LCGE where eligible.'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-cyan-300 uppercase block">
+                      {language === 'fr' ? '3. Assurance-Vie & Fiducie Familiale' : '3. Life Insurance & Family Trust'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr'
+                        ? 'Le capital-décès d’une assurance-vie est versé libre d’impôt pour couvrir la facture fiscale finale sans forcer la vente d’immeubles ou d’actions.'
+                        : 'Life insurance death benefits pay out tax-free to cover final tax liabilities without forcing asset liquidations.'}
+                    </p>
+                  </div>
+                </>
+              ) : taxRegion === 'us' ? (
+                <>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-amber-300 uppercase block">
+                      {language === 'fr' ? '1. Step-Up in Basis' : '1. Step-Up in Basis'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr'
+                        ? 'Au décès, la base fiscale des actions et immeubles transmis est réévaluée à la valeur de marché, effaçant les plus-values latentes accumulées.'
+                        : 'Inherited equities and real estate reset to fair market value at death, erasing unrealized capital gains.'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-emerald-300 uppercase block">
+                      {language === 'fr' ? '2. Annual Gift Exclusion' : '2. Annual Gift Exclusion'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr'
+                        ? 'Chaque donateur peut donner annuellement par bénéficiaire en franchise de déclaration fédérale (en sus de l’exemption successorale à vie).'
+                        : 'Each donor can gift up to the annual IRS exclusion per recipient tax-free without touching the lifetime estate exemption.'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-cyan-300 uppercase block">
+                      {language === 'fr' ? '3. Revocable & Irrevocable Trusts' : '3. Revocable & Irrevocable Trusts'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr'
+                        ? 'Éviter le probate (homologation) et protéger le patrimoine familial hors de l’assiette taxable via des trusts dédiés.'
+                        : 'Avoid probate and shield multi-generational family wealth outside the taxable estate using structured trusts.'}
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-amber-300 uppercase block">
+                      {language === 'fr' ? '1. Démembrement de Propriété' : '1. Split Usufruct & Bare Ownership'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr' ? (
+                        <>
+                          Vous donnez la <strong>Nue-Propriété</strong> de vos biens ou parts de holding à vos enfants et conservez <strong>l’Usufruit</strong> (les revenus). Au décès, l’usufruit rejoint la nue-propriété <strong>sans impôt supplémentaire</strong>.
+                        </>
+                      ) : (
+                        <>
+                          Transfer <strong>Bare Ownership</strong> of properties or holding shares to heirs while retaining the <strong>Usufruct</strong> (income). At death, full ownership reunites with <strong>€0 extra estate tax</strong>.
+                        </>
+                      )}
+                    </p>
+                  </div>
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <span className="text-xs font-mono font-bold text-emerald-300 uppercase block">
-                  {language === 'fr' ? '2. Abattement Périodique' : '2. Periodic Tax-Free Allowances'}
-                </span>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {language === 'fr' ? (
-                    <>
-                      Chaque parent peut donner <strong>$100,000 par enfant tous les 15 ans</strong> en franchise totale d'impôt. 
-                      Pour un couple avec 2 enfants, cela représente <strong>$400,000 tous les 15 ans</strong> transmis à $0 d'impôt.
-                    </>
-                  ) : (
-                    <>
-                      Gift up to <strong>$100,000 per child every 15 years</strong> fully tax-free. 
-                      A couple with 2 children can pass on <strong>$400,000 every 15 years</strong> with zero inheritance tax liability.
-                    </>
-                  )}
-                </p>
-              </div>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-emerald-300 uppercase block">
+                      {language === 'fr' ? '2. Abattement Périodique' : '2. Periodic Tax-Free Allowances'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr' ? (
+                        <>
+                          En France, chaque parent peut donner <strong>100 000 € par enfant tous les 15 ans</strong> en franchise totale d’impôt (soit <strong>400 000 €</strong> pour un couple avec 2 enfants).
+                        </>
+                      ) : (
+                        <>
+                          In France, each parent can gift <strong>€100,000 per child every 15 years</strong> tax-free (<strong>€400,000</strong> for a couple with 2 children).
+                        </>
+                      )}
+                    </p>
+                  </div>
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <span className="text-xs font-mono font-bold text-cyan-300 uppercase block">
-                  {language === 'fr' ? '3. Assurance-Vie & Trusts' : '3. Life Policies & Family Trusts'}
-                </span>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {language === 'fr' ? (
-                    <>
-                      Tous les versements effectués avant 70 ans bénéficient d'un <strong>abattement de $152,500 par bénéficiaire</strong> désigné. 
-                      L'assurance-vie est juridiquement <em>hors succession</em>, permettant de transmettre à n'importe qui avec une fiscalité minime.
-                    </>
-                  ) : (
-                    <>
-                      Contributions before age 70 enjoy a <strong>$152,500 exemption per designated beneficiary</strong>. 
-                      These vehicles sit legally outside the standard estate, allowing seamless multi-generational wealth transfer.
-                    </>
-                  )}
-                </p>
-              </div>
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
+                    <span className="text-xs font-mono font-bold text-cyan-300 uppercase block">
+                      {language === 'fr' ? '3. Assurance-Vie & Trusts' : '3. Life Policies & Family Trusts'}
+                    </span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {language === 'fr' ? (
+                        <>
+                          En France, les versements avant 70 ans bénéficient d’un <strong>abattement de 152 500 € par bénéficiaire</strong> désigné, hors succession classique.
+                        </>
+                      ) : (
+                        <>
+                          Contributions before age 70 in France enjoy a <strong>€152,500 exemption per designated beneficiary</strong> outside the standard estate.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

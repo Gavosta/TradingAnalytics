@@ -44,11 +44,6 @@ export const MacroBasicsForDummiesCard: React.FC = () => {
                 </span>
               </h3>
             </div>
-            <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-              {language === 'fr'
-                ? "La mécanique fondamentale : Inflation (CPI), Taux, Dollar (USD), Or (XAU) et S&P 500"
-                : 'Essential mechanics: CPI Inflation, Rates, Dollar (USD), Gold (XAU), and S&P 500'}
-            </p>
           </div>
         </div>
 

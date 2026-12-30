@@ -12,6 +12,12 @@
 	},
 	"ios": {
 		"contentInset": "always",
-		"backgroundColor": "#030712"
+		"backgroundColor": "#0d1117"
+	},
+	"plugins": {
+		"LocalNotifications": {
+			"smallIcon": "ic_stat_bell",
+			"iconColor": "#ef4444"
+		}
 	}
 }

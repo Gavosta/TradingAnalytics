@@ -30,6 +30,11 @@ const NEWS_ID_SPAN = 4999;
 const NEWS_SUMMARY_ID = 29999;
 const TEST_ID = 99999;
 
+const NOTIF_SMALL_ICON = 'ic_stat_bell';
+const NOTIF_LARGE_ICON = 'ic_notif_bell';
+const NOTIF_ICON_COLOR = '#ef4444';
+const WEB_NOTIF_ICON = '/notif-bell.png';
+
 interface BackgroundAlertsNativePlugin {
   configure(options: {
     enabled: boolean;
@@ -688,6 +693,9 @@ export async function syncMacroNotifications(
             body,
             largeBody: body,
             summaryText: summaryLabel,
+            smallIcon: NOTIF_SMALL_ICON,
+            largeIcon: NOTIF_LARGE_ICON,
+            iconColor: NOTIF_ICON_COLOR,
             channelId: CHANNEL_MACRO_ID,
             group: GROUP_MACRO,
             threadIdentifier: GROUP_MACRO,
@@ -734,6 +742,9 @@ export async function syncMacroNotifications(
           largeBody: detailLines.join('\n'),
           inboxList,
           summaryText: summaryLabel,
+          smallIcon: NOTIF_SMALL_ICON,
+          largeIcon: NOTIF_LARGE_ICON,
+          iconColor: NOTIF_ICON_COLOR,
           channelId: CHANNEL_MACRO_ID,
           group: GROUP_MACRO,
           threadIdentifier: GROUP_MACRO,
@@ -752,6 +763,9 @@ export async function syncMacroNotifications(
           ? 'Annonces macroéconomiques sélectionnées'
           : 'Selected macroeconomic releases',
         summaryText: isFr ? 'Calendrier' : 'Calendar',
+        smallIcon: NOTIF_SMALL_ICON,
+        largeIcon: NOTIF_LARGE_ICON,
+        iconColor: NOTIF_ICON_COLOR,
         channelId: CHANNEL_MACRO_ID,
         group: GROUP_MACRO,
         groupSummary: true,
@@ -1033,6 +1047,9 @@ export async function notifyFavoriteNews(
             body: item.title,
             largeBody: item.title,
             summaryText: summaryLabel,
+            smallIcon: NOTIF_SMALL_ICON,
+            largeIcon: NOTIF_LARGE_ICON,
+            iconColor: NOTIF_ICON_COLOR,
             channelId: CHANNEL_NEWS_ID,
             group: GROUP_NEWS,
             threadIdentifier: GROUP_NEWS,
@@ -1050,6 +1067,9 @@ export async function notifyFavoriteNews(
             ? 'Actualités récentes liées à vos favoris'
             : 'Latest news matching your favorites',
           summaryText: isFr ? 'Actualités' : 'News',
+          smallIcon: NOTIF_SMALL_ICON,
+          largeIcon: NOTIF_LARGE_ICON,
+          iconColor: NOTIF_ICON_COLOR,
           channelId: CHANNEL_NEWS_ID,
           group: GROUP_NEWS,
           groupSummary: true,
@@ -1071,7 +1091,7 @@ export async function notifyFavoriteNews(
         try {
           new Notification(`📰 ${hits.slice(0, 2).join(' · ')} — ${item.source || 'News'}`, {
             body: item.title,
-            icon: '/pwa-192x192.png',
+            icon: WEB_NOTIF_ICON,
             tag: `news-${hashString(titleKey)}`,
           });
         } catch {
@@ -1108,6 +1128,9 @@ export async function sendTestNotification(language: 'fr' | 'en' = 'fr'): Promis
           id: TEST_ID,
           title,
           body,
+          smallIcon: NOTIF_SMALL_ICON,
+          largeIcon: NOTIF_LARGE_ICON,
+          iconColor: NOTIF_ICON_COLOR,
           channelId: CHANNEL_MACRO_ID,
           group: GROUP_SYSTEM,
           threadIdentifier: GROUP_SYSTEM,
@@ -1122,7 +1145,7 @@ export async function sendTestNotification(language: 'fr' | 'en' = 'fr'): Promis
 
   if (typeof window !== 'undefined' && 'Notification' in window) {
     try {
-      new Notification(title, { body, icon: '/pwa-192x192.png' });
+      new Notification(title, { body, icon: WEB_NOTIF_ICON });
       return true;
     } catch {
       return false;

@@ -10,6 +10,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.os.Build;
 import android.util.Log;
 import androidx.core.app.ActivityCompat;
@@ -237,11 +240,9 @@ public class BackgroundNewsJobService extends JobService {
 
         ensureNewsChannel(context);
         NotificationManagerCompat nm = NotificationManagerCompat.from(context);
-        int smallIcon = context.getApplicationInfo().icon != 0
-            ? context.getApplicationInfo().icon
-            : android.R.drawable.ic_dialog_info;
-        // Prefer standard status bar icon if adaptive mipmap could appear solid
-        int statusIcon = android.R.drawable.ic_popup_reminder;
+        int statusIcon = R.drawable.ic_stat_bell;
+        Bitmap largeIcon = BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_notif_bell);
+        int accentColor = Color.parseColor("#EF4444");
         String summaryLabel = isFr ? "Actualités favoris" : "Favorite News";
 
         for (int i = 0; i < count; i++) {
@@ -257,6 +258,7 @@ public class BackgroundNewsJobService extends JobService {
             PendingIntent contentIntent = buildLaunchIntent(context, notifId);
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_NEWS_ID)
                 .setSmallIcon(statusIcon)
+                .setColor(accentColor)
                 .setContentTitle(notifTitle)
                 .setContentText(m.title)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(m.title).setSummaryText(summaryLabel))
@@ -267,6 +269,9 @@ public class BackgroundNewsJobService extends JobService {
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(contentIntent);
+            if (largeIcon != null) {
+                builder.setLargeIcon(largeIcon);
+            }
 
             try {
                 nm.notify(notifId, builder.build());
@@ -278,7 +283,8 @@ public class BackgroundNewsJobService extends JobService {
 
         // Group summary keeps Favorite News cleanly separated from Macro Calendar alerts in One UI / Android
         NotificationCompat.Builder summaryBuilder = new NotificationCompat.Builder(context, CHANNEL_NEWS_ID)
-            .setSmallIcon(statusIcon != 0 ? statusIcon : smallIcon)
+            .setSmallIcon(statusIcon)
+            .setColor(accentColor)
             .setContentTitle(isFr ? "📰 Actualités favoris" : "📰 Favorite News")
             .setContentText(isFr ? "Actualités récentes liées à vos favoris" : "Latest news matching your favorites")
             .setSubText(isFr ? "Actualités" : "News")
@@ -287,6 +293,9 @@ public class BackgroundNewsJobService extends JobService {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(buildLaunchIntent(context, NEWS_SUMMARY_ID));
+        if (largeIcon != null) {
+            summaryBuilder.setLargeIcon(largeIcon);
+        }
 
         try {
             nm.notify(NEWS_SUMMARY_ID, summaryBuilder.build());

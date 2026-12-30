@@ -16,6 +16,12 @@ const config: CapacitorConfig = {
     contentInset: 'always',
     backgroundColor: '#0d1117',
   },
+  plugins: {
+    LocalNotifications: {
+      smallIcon: 'ic_stat_bell',
+      iconColor: '#ef4444',
+    },
+  },
 };
 
 export default config;

@@ -329,12 +329,13 @@ jobs:
           node-version: '22'
 
       - name: Install root dependencies
+        shell: bash
         run: |
-          if (Test-Path package-lock.json) {
-            npm ci
-          } else {
+          if [ -f package-lock.json ]; then
+            npm ci || npm install
+          else
             npm install
-          }
+          fi
 
       - name: Build web assets & PWA
         env:
@@ -346,12 +347,9 @@ jobs:
         run: npm run build:web
 
       - name: Apply version ${{ needs.compute-version.outputs.version_tag }} to Electron app
-        shell: pwsh
+        shell: bash
         run: |
-          $pkgPath = "electron/package.json"
-          $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
-          $pkg.version = "${{ needs.compute-version.outputs.version_name }}"
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content $pkgPath -Encoding UTF8
+          node -e "const fs=require('fs');const p='electron/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version='${{ needs.compute-version.outputs.version_name }}';fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');"
 
       - name: Bundle web & embedded Express server for Electron
         run: node electron/build-prep.mjs

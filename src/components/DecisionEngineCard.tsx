@@ -5,6 +5,7 @@ import {
   XCircle,
   CheckCircle2,
   TrendingUp,
+  TrendingDown,
   Globe,
   PieChart,
   Calendar,
@@ -230,19 +231,38 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           </div>
 
         {/* 200 H1 Candles Trend (EMA200 & SMA200) */}
-        <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-            <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{t('decision.trend200H', 'Tendance 200 Chandelles 1H')}</span>
-          </div>
-          <div className="flex items-center justify-between font-mono text-[11px]">
-            <span className="text-slate-300">EMA200: <strong>${decision.movingAverages200H.ema200.toFixed(2)}</strong></span>
-            <span className="text-slate-300">SMA200: <strong>${decision.movingAverages200H.sma200.toFixed(2)}</strong></span>
-          </div>
-          <div className="text-[10px] text-emerald-400 font-bold font-mono">
-            {decision.movingAverages200H.trendStatus}
-          </div>
-        </div>
+        {(() => {
+          const statusUpper = decision.movingAverages200H.trendStatus.toUpperCase();
+          const isBearishTrend = statusUpper.includes('BAISSIER') || statusUpper.includes('BEARISH');
+          const isBullishTrend = statusUpper.includes('HAUSSIER') || statusUpper.includes('BULLISH');
+          const trendColorClass = isBearishTrend
+            ? 'text-rose-400'
+            : isBullishTrend
+            ? 'text-emerald-400'
+            : 'text-amber-400';
+
+          return (
+            <div className="space-y-1 lg:border-l lg:border-slate-800 lg:pl-3">
+              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                {isBearishTrend ? (
+                  <TrendingDown className={`w-3.5 h-3.5 ${trendColorClass}`} />
+                ) : isBullishTrend ? (
+                  <TrendingUp className={`w-3.5 h-3.5 ${trendColorClass}`} />
+                ) : (
+                  <Activity className={`w-3.5 h-3.5 ${trendColorClass}`} />
+                )}
+                <span>{t('decision.trend200H', 'Tendance 200 Chandelles 1H')}</span>
+              </div>
+              <div className="flex items-center justify-between font-mono text-[11px]">
+                <span className="text-slate-300">EMA200: <strong>${decision.movingAverages200H.ema200.toFixed(2)}</strong></span>
+                <span className="text-slate-300">SMA200: <strong>${decision.movingAverages200H.sma200.toFixed(2)}</strong></span>
+              </div>
+              <div className={`text-[10px] ${trendColorClass} font-bold font-mono`}>
+                {decision.movingAverages200H.trendStatus}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Main Score & Signal Verdict Box */}

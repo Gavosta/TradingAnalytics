@@ -843,7 +843,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               {language === 'fr' ? 'Zones / Devises :' : 'Regions / Currencies:'}
             </span>
             <div className="flex items-center flex-wrap gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 max-w-full">
-              {['ALL', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD'].map((curr) => {
+              {['ALL', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'NZD', 'CHF', 'CNY'].map((curr) => {
                 const isSelected = selectedCurrencies.includes(curr);
                 return (
                   <button

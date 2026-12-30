@@ -444,7 +444,7 @@ function resolveYahooSymbol(symbol: string): string {
   }
   if (upper.includes("/")) {
     const [base, quote] = upper.split("/");
-    const fiatSet = new Set(["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "NZD", "CHF", "MXN", "ZAR", "SEK", "NOK", "TRY", "PLN", "BRL", "INR", "KRW", "HKD", "ILS", "SGD", "CNH"]);
+    const fiatSet = new Set(["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "NZD", "CHF", "MXN", "ZAR", "SEK", "NOK", "TRY", "PLN", "BRL", "INR", "KRW", "HKD", "ILS", "SGD", "CNH", "CNY", "DKK", "HUF", "CZK", "THB", "TWD", "IDR", "PHP", "MYR", "CLP", "COP", "SAR", "AED"]);
     if (fiatSet.has(base) && fiatSet.has(quote)) {
       return `${base}${quote}=X`;
     }

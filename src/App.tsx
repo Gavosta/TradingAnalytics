@@ -640,7 +640,14 @@ export default function App() {
 
       let restoredAssets = assets;
       if (Array.isArray(savedData.customAssets) && savedData.customAssets.length > 0) {
-        restoredAssets = savedData.customAssets;
+        const mergedMap = new Map<string, Asset>();
+        savedData.customAssets.forEach((a) => mergedMap.set(a.symbol, a));
+        INITIAL_ASSETS.forEach((a) => {
+          if (!mergedMap.has(a.symbol)) {
+            mergedMap.set(a.symbol, a);
+          }
+        });
+        restoredAssets = Array.from(mergedMap.values());
         setAssets((prev) => {
           const prevKey = prev.map((a) => a.symbol).join('|');
           const nextKey = restoredAssets.map((a) => a.symbol).join('|');

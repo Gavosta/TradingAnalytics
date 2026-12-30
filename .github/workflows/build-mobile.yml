@@ -328,14 +328,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install root dependencies
+      - name: Install root dependencies (Windows clean install)
         shell: bash
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci || npm install
-          else
-            npm install
-          fi
+          rm -rf node_modules package-lock.json
+          npm install
 
       - name: Build web assets & PWA
         env:

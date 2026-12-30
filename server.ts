@@ -842,6 +842,13 @@ function extractXmlImage(block: string): string | null {
 
   for (const raw of candidates) {
     let url = raw.replace(/&amp;/g, "&").trim();
+    if (/^https?%3A%2F%2F/i.test(url)) {
+      try {
+        url = decodeURIComponent(url);
+      } catch {
+        continue;
+      }
+    }
     if (!/^https?:\/\//i.test(url)) continue;
     // Skip known hotlink-blocked or tiny tracker pixels
     if (/content-media\.investing\.com/i.test(url)) continue;
@@ -874,7 +881,10 @@ app.get("/api/news", async (req, res) => {
   const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
   const rawLang = String(req.query.lang || "fr").toLowerCase();
   const lang = rawLang === "all" ? "all" : rawLang.startsWith("en") ? "en" : "fr";
-  const cacheKey = `${lang}:${tickersQuery.toLowerCase()}`;
+  const rawPref = String(req.query.preferredLang || "").toLowerCase();
+  const preferredLang: "fr" | "en" =
+    rawPref === "en" ? "en" : rawPref === "fr" ? "fr" : lang === "en" ? "en" : "fr";
+  const cacheKey = `${lang}:${preferredLang}:${tickersQuery.toLowerCase()}`;
   const now = Date.now();
   const cached = liveNewsCacheByLang[cacheKey];
   if (!forceRefresh && cached && now - cached.timestamp < 30_000 && cached.items.length > 0) {
@@ -975,15 +985,17 @@ app.get("/api/news", async (req, res) => {
     { source: "Bitcoinist", url: "https://bitcoinist.com/feed/" },
   ];
 
-  const feeds =
+  type FeedEntry = { source: string; url: string; isAggregator?: boolean; feedLang: "fr" | "en" };
+
+  const feeds: FeedEntry[] =
     lang === "all"
       ? [
-          ...frenchFeeds.slice(0, 12),
-          ...englishFeeds.slice(0, 12),
+          ...frenchFeeds.map((f) => ({ ...f, feedLang: "fr" as const })),
+          ...englishFeeds.map((f) => ({ ...f, feedLang: "en" as const })),
         ]
       : lang === "fr"
-      ? [...frenchFeeds]
-      : [...englishFeeds];
+      ? frenchFeeds.map((f) => ({ ...f, feedLang: "fr" as const }))
+      : englishFeeds.map((f) => ({ ...f, feedLang: "en" as const }));
 
   if (tickersQuery) {
     const cleanQ = tickersQuery
@@ -997,6 +1009,7 @@ app.get("/api/news", async (req, res) => {
         feeds.push({
           source: "Google Actualités",
           isAggregator: true,
+          feedLang: "fr",
           url: `https://news.google.com/rss/search?q=${encodeURIComponent(`(${cleanQ}) (bourse OR finance OR crypto OR marché) when:1d`)}&hl=fr&gl=FR&ceid=FR:fr`,
         });
       }
@@ -1004,6 +1017,7 @@ app.get("/api/news", async (req, res) => {
         feeds.push({
           source: "Google Finance",
           isAggregator: true,
+          feedLang: "en",
           url: `https://news.google.com/rss/search?q=${encodeURIComponent(`(${cleanQ}) (stock OR market OR crypto) when:1d`)}&hl=en-US&gl=US&ceid=US:en`,
         });
       }
@@ -1016,7 +1030,7 @@ app.get("/api/news", async (req, res) => {
   const quoteSpamRegex = /cours action .* cotation bourse|stock price today|live quote|cotation en direct/i;
 
   const results = await Promise.allSettled(
-    feeds.map(async (feed: { source: string; url: string; isAggregator?: boolean }) => {
+    feeds.map(async (feed: FeedEntry) => {
       const fetchRes = await fetch(feed.url, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -1074,6 +1088,7 @@ app.get("/api/news", async (req, res) => {
             summary,
             banner_image: bannerImage,
             source: displaySource,
+            lang: feed.feedLang,
             overall_sentiment_score: sent.score,
             overall_sentiment_label: sent.label,
             ticker_sentiment: tickers.map((t) => ({
@@ -1093,38 +1108,145 @@ app.get("/api/news", async (req, res) => {
     })
   );
 
-  const byKey = new Map<string, any>();
+  const serverGenericWords = new Set([
+    "les", "des", "une", "sur", "pour", "par", "avec", "dans", "plus", "son", "ses",
+    "aux", "est", "sont", "qui", "que", "mais", "pas", "chez", "apres", "avant",
+    "entre", "vers", "the", "and", "for", "with", "from", "that", "this", "into",
+    "over", "after", "amid", "what", "here", "today", "news",
+  ]);
+  const getImgKey = (url?: string | null): string => {
+    if (!url || typeof url !== "string") return "";
+    try {
+      const parsed = new URL(url.trim());
+      const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+      const pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+      if (!host || !pathname || pathname.length < 12) return "";
+      if (/(default|placeholder|logo|avatar|1x1|favicon)/i.test(pathname)) return "";
+      return `img:${host}${pathname}`;
+    } catch {
+      return "";
+    }
+  };
+  const getSlugKey = (url?: string): string => {
+    if (!url || typeof url !== "string") return "";
+    try {
+      const parsed = new URL(url.trim());
+      const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+      if (host.includes("news.google.")) return "";
+      const segments = parsed.pathname.split("/").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const last = segments[segments.length - 1] || "";
+      if (last.length >= 18 && (last.match(/-/g) || []).length >= 2) {
+        return `slug:${last.replace(/\.(html?|php|aspx)$/i, "")}`;
+      }
+      return "";
+    } catch {
+      return "";
+    }
+  };
+  const getTokens = (title: string): Set<string> => {
+    const words = String(title || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !serverGenericWords.has(w));
+    return new Set(words);
+  };
+  const nearDup = (a: Set<string>, b: Set<string>): boolean => {
+    const minLen = Math.min(a.size, b.size);
+    if (minLen < 4) return false;
+    let overlap = 0;
+    a.forEach((tok) => {
+      if (b.has(tok)) overlap++;
+    });
+    return overlap / minLen >= 0.78;
+  };
+
+  const kept: Array<{ item: any; keys: string[]; tokens: Set<string> }> = [];
+  const keyToIdx = new Map<string, number>();
+  const registerKeys = (idx: number, keys: string[]) => {
+    for (const k of keys) {
+      if (k && !keyToIdx.has(k)) keyToIdx.set(k, idx);
+    }
+  };
+
   for (const r of results) {
     if (r.status === "fulfilled" && Array.isArray(r.value)) {
       for (const item of r.value) {
-        const key = item.title
+        const titleKey = item.title
           .normalize("NFD")
           .replace(/[\u0300-\u036f]/g, "")
           .toLowerCase()
           .replace(/[^a-z0-9]/g, "")
           .slice(0, 42);
-        if (!key) continue;
-        const existing = byKey.get(key);
-        if (!existing) {
-          byKey.set(key, item);
-        } else {
-          // Prefer whichever has a fresher timestamp, or an image when nearly simultaneous
-          const timeDiff = item._pubMs - existing._pubMs;
-          if (timeDiff > 5 * 60_000 || (Math.abs(timeDiff) <= 5 * 60_000 && !existing.banner_image && item.banner_image)) {
-            byKey.set(key, {
-              ...item,
-              banner_image: item.banner_image || existing.banner_image,
-            });
-          } else if (!existing.banner_image && item.banner_image) {
-            existing.banner_image = item.banner_image;
+        if (!titleKey) continue;
+        const keys = [`t:${titleKey}`, getImgKey(item.banner_image), getSlugKey(item.url)].filter(Boolean);
+        const tokens = getTokens(item.title);
+
+        let matchIdx: number | undefined;
+        for (const k of keys) {
+          const found = keyToIdx.get(k);
+          if (found !== undefined) {
+            matchIdx = found;
+            break;
           }
+        }
+        if (matchIdx === undefined && tokens.size >= 4) {
+          for (let i = 0; i < kept.length; i++) {
+            if (kept[i].item.lang === item.lang && nearDup(tokens, kept[i].tokens)) {
+              matchIdx = i;
+              break;
+            }
+          }
+        }
+
+        if (matchIdx === undefined) {
+          const idx = kept.length;
+          kept.push({ item, keys, tokens });
+          registerKeys(idx, keys);
+        } else {
+          const existingEntry = kept[matchIdx];
+          const existing = existingEntry.item;
+          const candPref = item.lang === preferredLang;
+          const existPref = existing.lang === preferredLang;
+          const timeDiff = item._pubMs - existing._pubMs;
+          const shouldReplace =
+            (candPref && !existPref) ||
+            (candPref === existPref &&
+              (timeDiff > 5 * 60_000 ||
+                (Math.abs(timeDiff) <= 5 * 60_000 && !existing.banner_image && Boolean(item.banner_image))));
+
+          const mergedKeys = Array.from(new Set([...existingEntry.keys, ...keys]));
+          if (shouldReplace) {
+            kept[matchIdx] = {
+              item: { ...item, banner_image: item.banner_image || existing.banner_image },
+              keys: mergedKeys,
+              tokens,
+            };
+          } else {
+            if (!existing.banner_image && item.banner_image) {
+              existing.banner_image = item.banner_image;
+            }
+            existingEntry.keys = mergedKeys;
+          }
+          registerKeys(matchIdx, mergedKeys);
         }
       }
     }
   }
 
-  let allItems = Array.from(byKey.values());
-  allItems.sort((a, b) => b._pubMs - a._pubMs);
+  let allItems = kept.map((k) => k.item);
+  allItems.sort((a, b) => {
+    const diff = b._pubMs - a._pubMs;
+    // Within the same minute, place the user's preferred language first
+    if (Math.abs(diff) < 60_000) {
+      const aPref = a.lang === preferredLang ? 1 : 0;
+      const bPref = b.lang === preferredLang ? 1 : 0;
+      if (aPref !== bPref) return bPref - aPref;
+    }
+    return diff;
+  });
 
   // Prefer articles from the last 24h whenever there are plenty of fresh items
   const last24h = allItems.filter((item) => now - item._pubMs <= preferredAgeMs);
@@ -1133,7 +1255,7 @@ app.get("/api/news", async (req, res) => {
   }
 
   const cleanedItems = allItems.slice(0, 140).map(({ _pubMs, ...rest }) => rest);
-  const payload = { items: cleanedItems, lang, syncedAt: new Date().toISOString(), timestamp: now };
+  const payload = { items: cleanedItems, lang, preferredLang, syncedAt: new Date().toISOString(), timestamp: now };
   if (cleanedItems.length > 0) {
     liveNewsCacheByLang[cacheKey] = payload;
   }

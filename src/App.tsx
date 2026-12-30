@@ -28,6 +28,7 @@ import {
   notifyFavoriteNews,
   requestExactAlarmPermission,
   requestNotificationPermission,
+  sanitizeNewsSources,
   saveNotificationPrefs,
   sendTestNotification,
   syncBackgroundNewsConfig,
@@ -67,6 +68,7 @@ import {
   toBinancePair,
 } from './services/realtimeMarket';
 import { fetchForexFactoryEvents } from './services/forexFactoryService';
+import { fetchForexFactoryNews } from './services/forexFactoryNewsService';
 import { User } from './services/firebase';
 import { UserSavedData, SyncResult } from './services/userPersistence';
 import { GoogleDriveBackupModal, DriveSyncState } from './components/GoogleDriveBackupModal';
@@ -700,6 +702,7 @@ export default function App() {
           macroEnabled: savedData.notifPrefs.macroEnabled !== false,
           macroLeadMinutes: savedData.notifPrefs.macroLeadMinutes || 15,
           newsEnabled: savedData.notifPrefs.newsEnabled !== false,
+          newsSources: sanitizeNewsSources(savedData.notifPrefs.newsSources),
         };
         setNotifPrefs(nextNotif);
         saveNotificationPrefs(nextNotif);
@@ -1191,6 +1194,11 @@ export default function App() {
     assetsRef.current = assets;
   }, [assets]);
 
+  const newsTickersRef = useRef<string[]>(newsTickers);
+  useEffect(() => {
+    newsTickersRef.current = newsTickers;
+  }, [newsTickers]);
+
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
   const [liveMacroEvents, setLiveMacroEvents] = useState<EconomicCalendarEvent[]>([]);
   const [allLiveMacroEvents, setAllLiveMacroEvents] = useState<MacroEvent[]>([]);
@@ -1199,6 +1207,10 @@ export default function App() {
   const [exactAlarmStatus, setExactAlarmStatus] = useState<'granted' | 'denied' | 'unsupported'>('unsupported');
   const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
   const [scheduledMacroCount, setScheduledMacroCount] = useState(0);
+  const notifPrefsRef = useRef<NotificationPrefs>(notifPrefs);
+  useEffect(() => {
+    notifPrefsRef.current = notifPrefs;
+  }, [notifPrefs]);
 
   // Initialize notification channels & check notification + exact alarm permissions on mount & resume
   useEffect(() => {
@@ -1247,27 +1259,57 @@ export default function App() {
     }
   }, []);
 
-  // Fetch live global news (FR + EN) for real geopolitical confluence (wars, sanctions, deals)
+  // Fetch live global news (FR + EN) tailored to News watchlist tickers, plus Forex Factory when selected as a notification source
   const loadLiveGeoNews = useCallback(async (forceRefresh = false) => {
     try {
+      const tickersParam = newsTickersRef.current
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 6)
+        .join(',');
+      const includeFF = (notifPrefsRef.current.newsSources || []).includes('forexfactory');
+
+      const preferredLang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      let items: NewsItem[] = [];
       if (shouldUseNativeDirectFeeds()) {
-        const payload = await fetchNativeNews({ lang: 'all', forceRefresh });
+        const payload = await fetchNativeNews({
+          lang: 'all',
+          preferredLang,
+          tickers: tickersParam || undefined,
+          forceRefresh,
+        });
         if (Array.isArray(payload?.items)) {
-          setLiveNewsItems(payload.items);
+          items = payload.items;
         }
-        return;
+      } else {
+        const qs = new URLSearchParams({ lang: 'all', preferredLang });
+        if (tickersParam) qs.set('tickers', tickersParam);
+        if (forceRefresh) qs.set('refresh', '1');
+        const url = getApiUrl(`/api/news?${qs.toString()}`);
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (Array.isArray(payload?.items)) {
+          items = payload.items as NewsItem[];
+        }
       }
-      const url = getApiUrl(`/api/news?lang=all${forceRefresh ? '&refresh=1' : ''}`);
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) return;
-      const payload = await res.json();
-      if (Array.isArray(payload?.items)) {
-        setLiveNewsItems(payload.items as NewsItem[]);
+
+      if (includeFF) {
+        try {
+          const ffNews = await fetchForexFactoryNews(forceRefresh);
+          if (ffNews.length > 0) {
+            items = [...items, ...ffNews];
+          }
+        } catch {
+          // ignore optional Forex Factory news fetch issues
+        }
       }
+
+      setLiveNewsItems(items);
     } catch {
       // keep existing live news items
     }
-  }, []);
+  }, [language]);
 
   // Fetch live Fear & Greed Index (Alternative.me via backend proxy or direct on native mobile)
   const loadLiveFearGreed = useCallback(async (forceRefresh = false) => {
@@ -1456,28 +1498,28 @@ export default function App() {
     };
   }, [allLiveMacroEvents, macroImpacts, macroCurrencies, notifPrefs, language]);
 
-  // Fire Android / Web notifications for newly published news matching selected favorites (silent while open)
+  // Fire Android / Web notifications strictly for newly published news matching News watchlist tickers (or chosen sources), silent while open
   useEffect(() => {
     if (liveNewsItems.length === 0) return;
     notifyFavoriteNews(
       liveNewsItems,
-      shortcutSymbols,
+      newsTickers,
       assetsRef.current,
       notifPrefs,
       language === 'en' ? 'en' : 'fr'
     );
-  }, [liveNewsItems, shortcutSymbols, notifPrefs, language]);
+  }, [liveNewsItems, newsTickers, notifPrefs, language]);
 
-  // Keep native Android background JobScheduler synced with latest favorites, prefs & language
-  // so favorite news alerts arrive even when the app is completely closed.
+  // Keep native Android background JobScheduler synced with latest News watchlist tickers, source rules, prefs & language
+  // so alerts arrive even when the app is completely closed.
   useEffect(() => {
     syncBackgroundNewsConfig(
-      shortcutSymbols,
+      newsTickers,
       assetsRef.current,
       notifPrefs,
       language === 'en' ? 'en' : 'fr'
     );
-  }, [shortcutSymbols, notifPrefs, language]);
+  }, [newsTickers, notifPrefs, language]);
 
   const handleToggleNotificationsMaster = useCallback(async () => {
     if (!notifPrefs.enabled) {
@@ -2075,7 +2117,7 @@ export default function App() {
         permissionStatus={notifPermission}
         selectedImpacts={macroImpacts}
         selectedCurrencies={macroCurrencies}
-        favoriteSymbols={shortcutSymbols}
+        favoriteSymbols={newsTickers}
         scheduledMacroCount={scheduledMacroCount}
         exactAlarmStatus={exactAlarmStatus}
         onRequestExactAlarm={handleRequestExactAlarm}

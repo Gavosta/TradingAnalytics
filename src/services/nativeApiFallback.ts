@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { NewsItem } from '../types';
+import { deduplicateNewsWithLanguagePriority } from '../utils/newsDedup';
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -452,6 +453,13 @@ function extractXmlImage(block: string): string | null {
 
   for (const raw of candidates) {
     let url = raw.replace(/&amp;/g, '&').trim();
+    if (/^https?%3A%2F%2F/i.test(url)) {
+      try {
+        url = decodeURIComponent(url);
+      } catch {
+        continue;
+      }
+    }
     if (!/^https?:\/\//i.test(url)) continue;
     if (/content-media\.investing\.com/i.test(url)) continue;
     if (/(pixel|tracker|spacer|1x1|feedburner|doubleclick)/i.test(url)) continue;
@@ -522,13 +530,16 @@ function parseRssDate(raw: string): Date {
 
 export async function fetchNativeNews(options: {
   lang?: string;
+  preferredLang?: 'fr' | 'en';
   tickers?: string;
   forceRefresh?: boolean;
 } = {}): Promise<{ items: NewsItem[]; lang: string; syncedAt: string }> {
   const rawLang = String(options.lang || 'fr').toLowerCase();
   const lang = rawLang === 'all' ? 'all' : rawLang.startsWith('en') ? 'en' : 'fr';
+  const preferredLang: 'fr' | 'en' =
+    options.preferredLang === 'en' ? 'en' : options.preferredLang === 'fr' ? 'fr' : lang === 'en' ? 'en' : 'fr';
   const tickersQuery = String(options.tickers || '').trim();
-  const cacheKey = `${lang}:${tickersQuery.toLowerCase()}`;
+  const cacheKey = `${lang}:${preferredLang}:${tickersQuery.toLowerCase()}`;
   const now = Date.now();
   const cached = nativeNewsCacheByKey[cacheKey];
 
@@ -612,12 +623,16 @@ export async function fetchNativeNews(options: {
     { source: 'Decrypt', url: 'https://decrypt.co/feed' },
   ];
 
-  const feeds =
+  type NativeFeedEntry = { source: string; url: string; isAggregator?: boolean; feedLang: 'fr' | 'en' };
+  const feeds: NativeFeedEntry[] =
     lang === 'all'
-      ? [...frenchFeeds.slice(0, 12), ...englishFeeds.slice(0, 12)]
+      ? [
+          ...frenchFeeds.map((f) => ({ ...f, feedLang: 'fr' as const })),
+          ...englishFeeds.map((f) => ({ ...f, feedLang: 'en' as const })),
+        ]
       : lang === 'fr'
-      ? [...frenchFeeds]
-      : [...englishFeeds];
+      ? frenchFeeds.map((f) => ({ ...f, feedLang: 'fr' as const }))
+      : englishFeeds.map((f) => ({ ...f, feedLang: 'en' as const }));
 
   if (tickersQuery) {
     const cleanQ = tickersQuery
@@ -631,6 +646,7 @@ export async function fetchNativeNews(options: {
         feeds.push({
           source: 'Google Actualités',
           isAggregator: true,
+          feedLang: 'fr',
           url: `https://news.google.com/rss/search?q=${encodeURIComponent(`(${cleanQ}) (bourse OR finance OR crypto OR marché) when:1d`)}&hl=fr&gl=FR&ceid=FR:fr`,
         });
       }
@@ -638,6 +654,7 @@ export async function fetchNativeNews(options: {
         feeds.push({
           source: 'Google Finance',
           isAggregator: true,
+          feedLang: 'en',
           url: `https://news.google.com/rss/search?q=${encodeURIComponent(`(${cleanQ}) (stock OR market OR crypto) when:1d`)}&hl=en-US&gl=US&ceid=US:en`,
         });
       }
@@ -700,6 +717,7 @@ export async function fetchNativeNews(options: {
             summary,
             banner_image: extractXmlImage(block),
             source: displaySource,
+            lang: feed.feedLang,
             overall_sentiment_score: sent.score,
             overall_sentiment_label: sent.label,
             ticker_sentiment: tickers.map((t) => ({
@@ -718,37 +736,23 @@ export async function fetchNativeNews(options: {
     })
   );
 
-  const byKey = new Map<string, NewsItem & { _pubMs: number }>();
+  const flatItems: Array<NewsItem & { _pubMs: number }> = [];
   for (const r of results) {
     if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-      for (const item of r.value) {
-        const key = item.title
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '')
-          .slice(0, 42);
-        if (!key) continue;
-        const existing = byKey.get(key);
-        if (!existing) {
-          byKey.set(key, item);
-        } else {
-          const timeDiff = item._pubMs - existing._pubMs;
-          if (
-            timeDiff > 5 * 60_000 ||
-            (Math.abs(timeDiff) <= 5 * 60_000 && !existing.banner_image && item.banner_image)
-          ) {
-            byKey.set(key, { ...item, banner_image: item.banner_image || existing.banner_image });
-          } else if (!existing.banner_image && item.banner_image) {
-            existing.banner_image = item.banner_image;
-          }
-        }
-      }
+      flatItems.push(...r.value);
     }
   }
 
-  let allItems = Array.from(byKey.values());
-  allItems.sort((a, b) => b._pubMs - a._pubMs);
+  let allItems = deduplicateNewsWithLanguagePriority(flatItems, preferredLang, (item) => item._pubMs);
+  allItems.sort((a, b) => {
+    const diff = b._pubMs - a._pubMs;
+    if (Math.abs(diff) < 60_000) {
+      const aPref = a.lang === preferredLang ? 1 : 0;
+      const bPref = b.lang === preferredLang ? 1 : 0;
+      if (aPref !== bPref) return bPref - aPref;
+    }
+    return diff;
+  });
   const last24h = allItems.filter((item) => now - item._pubMs <= preferredAgeMs);
   if (last24h.length >= 20) allItems = last24h;
 

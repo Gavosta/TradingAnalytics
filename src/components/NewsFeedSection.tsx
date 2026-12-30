@@ -22,6 +22,7 @@ import { getApiUrl } from '../utils/apiConfig';
 import { fetchNativeNews, shouldUseNativeDirectFeeds } from '../services/nativeApiFallback';
 import { formatNewsTimeWithOffset, parseNewsTimestampToMs } from '../utils/timezone';
 import { translateNewsItem, translateSentimentLabel } from '../utils/newsTranslator';
+import { deduplicateNewsWithLanguagePriority, inferItemLang } from '../utils/newsDedup';
 
 interface NewsFeedSectionProps {
   selectedTickers?: string[];
@@ -507,8 +508,10 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
     let items: NewsItem[] = [];
 
     try {
+      const preferredLang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
       const params = new URLSearchParams();
       params.set('lang', feedLangScope);
+      params.set('preferredLang', preferredLang);
       if (selectedTickers.length > 0) params.set('tickers', selectedTickers.slice(0, 5).join(','));
       if (forceRefresh) params.set('refresh', '1');
       const qs = params.toString();
@@ -517,6 +520,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         shouldUseNativeDirectFeeds()
           ? fetchNativeNews({
               lang: feedLangScope,
+              preferredLang,
               tickers: selectedTickers.length > 0 ? selectedTickers.slice(0, 5).join(',') : undefined,
               forceRefresh,
             }).then((r) => r.items)
@@ -532,30 +536,10 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
       const combined: NewsItem[] = [...rssItems, ...ffItems];
 
-      // De-duplicate by normalized title, keeping whichever version is fresher (or has an image)
-      const byKey = new Map<string, NewsItem>();
-      for (const item of combined) {
-        const key = item.title
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '')
-          .slice(0, 40);
-        if (!key) continue;
-        const existing = byKey.get(key);
-        if (!existing) {
-          byKey.set(key, item);
-        } else {
-          const msNew = parseNewsTimestampToMs(item.time_published);
-          const msOld = parseNewsTimestampToMs(existing.time_published);
-          if (msNew > msOld + 5 * 60_000 || (!existing.banner_image && item.banner_image && msNew >= msOld - 5 * 60_000)) {
-            byKey.set(key, { ...item, banner_image: item.banner_image || existing.banner_image });
-          } else if (!existing.banner_image && item.banner_image) {
-            existing.banner_image = item.banner_image;
-          }
-        }
-      }
-      items = Array.from(byKey.values());
+      // De-duplicate across titles, cover images, URL slugs, and near-duplicates while prioritizing chosen language
+      items = deduplicateNewsWithLanguagePriority(combined, preferredLang, (item) =>
+        parseNewsTimestampToMs(item.time_published)
+      );
     } catch (e) {
       console.warn('Error loading live news:', e);
       items = [];
@@ -563,6 +547,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
     // Sort: published news (<= now) strictly newest-first, upcoming scheduled releases (> now) soonest-first
     const nowMs = Date.now();
+    const preferredSortLang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
     items = items.filter((item) => {
       const ms = parseNewsTimestampToMs(item.time_published);
       return ms > 0 && nowMs - ms <= 48 * 3600_000;
@@ -573,7 +558,13 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       const futureA = timeA > nowMs + 60_000;
       const futureB = timeB > nowMs + 60_000;
       if (futureA !== futureB) return futureA ? 1 : -1;
-      return futureA ? timeA - timeB : timeB - timeA;
+      const diff = futureA ? timeA - timeB : timeB - timeA;
+      if (Math.abs(diff) < 60_000) {
+        const aPref = inferItemLang(a) === preferredSortLang ? 1 : 0;
+        const bPref = inferItemLang(b) === preferredSortLang ? 1 : 0;
+        if (aPref !== bPref) return bPref - aPref;
+      }
+      return diff;
     });
 
     if (items.length > 0 || !silent) {

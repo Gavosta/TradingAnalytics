@@ -38,6 +38,7 @@ export interface UserSavedData {
     macroEnabled: boolean;
     macroLeadMinutes: 5 | 15 | 30 | 60;
     newsEnabled: boolean;
+    newsSources?: string[];
   };
   createdAt?: string;
   updatedAt?: string;
@@ -240,6 +241,7 @@ export function normalizeUserSavedData(userId: string, raw: UserSavedData): User
       macroEnabled: np.macroEnabled !== false,
       macroLeadMinutes: validLead,
       newsEnabled: np.newsEnabled !== false,
+      newsSources: sanitizeStringArray(np.newsSources, 20, 32) || [],
     };
   }
 

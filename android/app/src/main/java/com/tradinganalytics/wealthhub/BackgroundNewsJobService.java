@@ -56,6 +56,7 @@ public class BackgroundNewsJobService extends JobService {
     public static final String KEY_NEWS_ENABLED = "news_enabled";
     public static final String KEY_LANGUAGE = "language";
     public static final String KEY_RULES = "favorite_rules";
+    public static final String KEY_SOURCE_RULES = "source_rules";
     public static final String KEY_SEEN_KEYS = "seen_keys";
     public static final String KEY_SEEN_TOKENS = "seen_tokens";
     public static final String KEY_IN_FOREGROUND = "app_in_foreground";
@@ -144,7 +145,8 @@ public class BackgroundNewsJobService extends JobService {
         boolean isFr = lang.equals("fr");
 
         List<FavoriteRule> rules = loadFavoriteRules(prefs);
-        if (rules.isEmpty()) return;
+        List<SourceRule> sourceRules = loadSourceRules(prefs);
+        if (rules.isEmpty() && sourceRules.isEmpty()) return;
 
         long now = System.currentTimeMillis();
         Set<String> seenKeys = loadSeenKeys(prefs);
@@ -217,11 +219,13 @@ public class BackgroundNewsJobService extends JobService {
                 String summary = extractXmlTag(block, "description");
                 String combinedNorm = normalizeText(title + " " + summary);
                 List<String> hits = findHits(combinedNorm, rules);
-                if (!hits.isEmpty()) {
+                List<String> sourceHits = findSourceHits(normalizeText(displaySource + " " + link), sourceRules);
+                if (!hits.isEmpty() || !sourceHits.isEmpty()) {
                     if (tokens.size() >= 4) {
                         seenTokens.add(new TokenEntry(tokens, now));
                     }
-                    matches.add(new ParsedMatch(titleKey, title, displaySource, link, hits, pubMs));
+                    List<String> labels = !hits.isEmpty() ? hits : sourceHits;
+                    matches.add(new ParsedMatch(titleKey, title, displaySource, link, labels, pubMs));
                 }
             }
         }
@@ -337,6 +341,7 @@ public class BackgroundNewsJobService extends JobService {
             return new String[][] {
                 { "Google Actualités Marchés", "https://news.google.com/rss/search?q=(bourse+OR+nasdaq+OR+cac40+OR+bitcoin+OR+forex+OR+or+OR+p%C3%A9trole+OR+fed+OR+bce+OR+trump)+when:6h&hl=fr&gl=FR&ceid=FR:fr", "1" },
                 { "Yahoo Finance FR", "https://news.google.com/rss/search?q=site:fr.finance.yahoo.com+(bourse+OR+march%C3%A9s+OR+bitcoin+OR+forex+OR+cac+OR+or)+when:1d&hl=fr&gl=FR&ceid=FR:fr", "1" },
+                { "MSN Finance FR", "https://news.google.com/rss/search?q=site:msn.com+(bourse+OR+finance+OR+march%C3%A9s+OR+%C3%A9conomie+OR+bitcoin+OR+forex)+when:2d&hl=fr&gl=FR&ceid=FR:fr", "1" },
                 { "Investing.com FR", "https://fr.investing.com/rss/news.rss", "0" },
                 { "Cointelegraph FR", "https://fr.cointelegraph.com/rss", "0" },
                 { "Cryptoast", "https://cryptoast.fr/feed/", "0" },
@@ -344,6 +349,7 @@ public class BackgroundNewsJobService extends JobService {
         }
         return new String[][] {
             { "Yahoo Finance", "https://finance.yahoo.com/news/rssindex", "0" },
+            { "MSN Money", "https://news.google.com/rss/search?q=site:msn.com/en-us/money+(stocks+OR+markets+OR+fed+OR+forex+OR+bitcoin)+when:2d&hl=en-US&gl=US&ceid=US:en", "1" },
             { "Google Finance", "https://news.google.com/rss/search?q=(stock+market+OR+forex+OR+bitcoin+OR+fed+OR+nasdaq)+when:6h&hl=en-US&gl=US&ceid=US:en", "1" },
             { "CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "0" },
             { "Investing.com", "https://www.investing.com/rss/news.rss", "0" },
@@ -423,7 +429,9 @@ public class BackgroundNewsJobService extends JobService {
     }
 
     private static String normalizeText(String input) {
-        return " " + stripAccents(input).toLowerCase(Locale.US) + " ";
+        if (input == null) return "  ";
+        String cleaned = input.replace('\u2019', '\'').replace('\u2018', '\'');
+        return " " + stripAccents(cleaned).toLowerCase(Locale.US) + " ";
     }
 
     private static String canonicalTitleKey(String rawTitle) {
@@ -493,6 +501,42 @@ public class BackgroundNewsJobService extends JobService {
             if (matched) hits.add(rule.symbol);
         }
         return hits;
+    }
+
+    private static List<String> findSourceHits(String normSourceText, List<SourceRule> sourceRules) {
+        List<String> hits = new ArrayList<>();
+        for (SourceRule rule : sourceRules) {
+            for (String pattern : rule.patterns) {
+                if (!pattern.isEmpty() && normSourceText.contains(pattern)) {
+                    hits.add(rule.label);
+                    break;
+                }
+            }
+        }
+        return hits;
+    }
+
+    private static List<SourceRule> loadSourceRules(SharedPreferences prefs) {
+        List<SourceRule> list = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString(KEY_SOURCE_RULES, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String label = obj.optString("label", "").trim();
+                JSONArray patArr = obj.optJSONArray("patterns");
+                if (label.isEmpty() || patArr == null) continue;
+                List<String> patterns = new ArrayList<>();
+                for (int j = 0; j < patArr.length(); j++) {
+                    String p = patArr.optString(j, "").trim().toLowerCase(Locale.US);
+                    if (p.length() >= 2) patterns.add(p);
+                }
+                if (!patterns.isEmpty()) list.add(new SourceRule(label, patterns));
+            }
+        } catch (Exception ignored) {
+            // return partial list
+        }
+        return list;
     }
 
     private static int hashString(String input) {
@@ -607,6 +651,15 @@ public class BackgroundNewsJobService extends JobService {
         FavoriteRule(String symbol, List<String> keywords) {
             this.symbol = symbol;
             this.keywords = keywords;
+        }
+    }
+
+    private static final class SourceRule {
+        final String label;
+        final List<String> patterns;
+        SourceRule(String label, List<String> patterns) {
+            this.label = label;
+            this.patterns = patterns;
         }
     }
 

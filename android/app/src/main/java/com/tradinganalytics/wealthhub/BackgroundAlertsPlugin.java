@@ -46,11 +46,15 @@ public class BackgroundAlertsPlugin extends Plugin {
             JSArray rulesArr = call.getArray("favoriteRules");
             String rulesJson = rulesArr != null ? rulesArr.toString() : "[]";
 
+            JSArray sourceRulesArr = call.getArray("sourceRules");
+            String sourceRulesJson = sourceRulesArr != null ? sourceRulesArr.toString() : "[]";
+
             SharedPreferences.Editor editor = prefs.edit();
             editor.putBoolean(BackgroundNewsJobService.KEY_ENABLED, enabled);
             editor.putBoolean(BackgroundNewsJobService.KEY_NEWS_ENABLED, newsEnabled);
             editor.putString(BackgroundNewsJobService.KEY_LANGUAGE, language);
             editor.putString(BackgroundNewsJobService.KEY_RULES, rulesJson);
+            editor.putString(BackgroundNewsJobService.KEY_SOURCE_RULES, sourceRulesJson);
             editor.apply();
 
             // Merge seen keys from JS with any already recorded by the background service
@@ -89,7 +93,8 @@ public class BackgroundAlertsPlugin extends Plugin {
 
             JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (scheduler != null) {
-                boolean hasRules = rulesArr != null && rulesArr.length() > 0;
+                boolean hasRules = (rulesArr != null && rulesArr.length() > 0)
+                    || (sourceRulesArr != null && sourceRulesArr.length() > 0);
                 if (enabled && newsEnabled && hasRules) {
                     boolean alreadyScheduled = false;
                     for (JobInfo info : scheduler.getAllPendingJobs()) {

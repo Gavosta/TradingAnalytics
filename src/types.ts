@@ -296,6 +296,7 @@ export interface NewsItem {
   summary: string;
   banner_image: string | null;
   source: string;
+  lang?: 'fr' | 'en';
   overall_sentiment_score: number;
   overall_sentiment_label: 'Bullish' | 'Somewhat-Bullish' | 'Neutral' | 'Somewhat-Bearish' | 'Bearish';
   ticker_sentiment: Array<{

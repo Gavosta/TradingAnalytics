@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Bell, Calendar, Newspaper, Send, Star, X, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import type { NotificationPrefs } from '../services/notificationsService';
+import { NEWS_NOTIF_SOURCES, type NotificationPrefs } from '../services/notificationsService';
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -55,11 +55,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[90vh] flex flex-col bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800 bg-slate-950/60">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">
               <Bell className="w-4 h-4" />
@@ -86,7 +86,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4 overflow-y-auto">
           {/* Master Toggle */}
           <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
             <div>
@@ -222,11 +222,15 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           </div>
 
           {/* News Alerts */}
-          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
                 <Newspaper className="w-4 h-4 text-cyan-400 shrink-0" />
-                <span>{isFr ? 'Actualités selon vos favoris' : 'News for your favorites'}</span>
+                <span>
+                  {isFr
+                    ? "Actualités (favoris de l'onglet Actualités)"
+                    : 'News (from News watchlist)'}
+                </span>
               </div>
               <input
                 type="checkbox"
@@ -236,22 +240,84 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {favoriteSymbols.length === 0 ? (
-                <span className="text-[11px] text-slate-500">
-                  {isFr ? 'Aucun favori sélectionné.' : 'No favorites selected.'}
-                </span>
-              ) : (
-                favoriteSymbols.map((sym) => (
-                  <span
-                    key={sym}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono font-semibold text-slate-200"
-                  >
-                    <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
-                    {sym}
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-slate-400">
+                {(prefs.newsSources?.length || 0) === 0
+                  ? isFr
+                    ? 'Notifications strictement limitées à ces tickers favoris :'
+                    : 'Notifications strictly limited to these favorite tickers:'
+                  : isFr
+                  ? 'Tickers favoris surveillés :'
+                  : 'Monitored favorite tickers:'}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {favoriteSymbols.length === 0 ? (
+                  <span className="text-[11px] text-slate-500">
+                    {isFr
+                      ? "Aucun ticker favori dans l'onglet Actualités."
+                      : 'No favorite tickers in the News tab.'}
                   </span>
-                ))
-              )}
+                ) : (
+                  favoriteSymbols.map((sym) => (
+                    <span
+                      key={sym}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono font-semibold text-slate-200"
+                    >
+                      <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+                      {sym}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-300">
+                  {isFr
+                    ? 'Sources précises (optionnel)'
+                    : 'Specific sources (optional)'}
+                </span>
+                {(prefs.newsSources?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePrefs({ newsSources: [] })}
+                    className="text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 transition-colors"
+                  >
+                    {isFr ? 'Favoris uniquement' : 'Favorites only'}
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-400 leading-snug">
+                {isFr
+                  ? 'Laissez vide pour ne recevoir que vos tickers favoris. Activez des sources précises pour recevoir aussi toutes leurs actus.'
+                  : 'Leave empty to receive only your favorite tickers. Enable specific sources to also receive their news.'}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {NEWS_NOTIF_SOURCES.map((source) => {
+                  const selectedSources = prefs.newsSources || [];
+                  const isActive = selectedSources.includes(source.id);
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      onClick={() => {
+                        const next = isActive
+                          ? selectedSources.filter((id) => id !== source.id)
+                          : [...selectedSources, source.id];
+                        onUpdatePrefs({ newsSources: next });
+                      }}
+                      className={`px-2 py-1 rounded-md text-[10px] font-semibold border transition-colors ${
+                        isActive
+                          ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
+                          : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200 hover:border-slate-600'
+                      }`}
+                    >
+                      {source.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

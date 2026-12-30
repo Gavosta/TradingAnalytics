@@ -8,6 +8,73 @@ export interface NotificationPrefs {
   macroEnabled: boolean;
   macroLeadMinutes: 5 | 15 | 30 | 60;
   newsEnabled: boolean;
+  newsSources?: string[];
+}
+
+export interface NewsSourceOption {
+  id: string;
+  label: string;
+  patterns: string[];
+}
+
+export const NEWS_NOTIF_SOURCES: NewsSourceOption[] = [
+  { id: 'msn', label: 'MSN', patterns: ['msn'] },
+  {
+    id: 'google_finance',
+    label: 'Google Finance',
+    patterns: ['google finance', 'google actualit', 'google news', 'news.google.'],
+  },
+  {
+    id: 'forexfactory',
+    label: 'Forex Factory',
+    patterns: ['forex factory', 'forexfactory'],
+  },
+  { id: 'yahoo', label: 'Yahoo Finance', patterns: ['yahoo'] },
+  { id: 'investing', label: 'Investing.com', patterns: ['investing'] },
+  { id: 'reuters', label: 'Reuters', patterns: ['reuters'] },
+  { id: 'bloomberg', label: 'Bloomberg', patterns: ['bloomberg'] },
+  { id: 'cnbc', label: 'CNBC', patterns: ['cnbc'] },
+  { id: 'marketwatch', label: 'MarketWatch', patterns: ['marketwatch'] },
+  {
+    id: 'wsj_ft',
+    label: 'WSJ / FT',
+    patterns: ['wsj', 'wall street journal', 'financial times'],
+  },
+  {
+    id: 'crypto_press',
+    label: 'Crypto Press',
+    patterns: ['cointelegraph', 'cryptoast', 'journal du coin', 'decrypt', 'bitcoinist'],
+  },
+  {
+    id: 'fr_eco',
+    label: 'Éco FR/CA',
+    patterns: [
+      'bfm',
+      'les echos',
+      'lesechos',
+      'la presse',
+      'lapresse',
+      'le monde',
+      'le figaro',
+      'zonebourse',
+      'boursorama',
+      'radio-canada',
+      'tva argent',
+    ],
+  },
+];
+
+const VALID_NEWS_SOURCE_IDS = new Set(NEWS_NOTIF_SOURCES.map((s) => s.id));
+
+export function sanitizeNewsSources(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string' && VALID_NEWS_SOURCE_IDS.has(item)) {
+      unique.add(item);
+    }
+  }
+  return Array.from(unique);
 }
 
 const PREFS_KEY = 'trading_app_notif_prefs_v1';
@@ -41,6 +108,7 @@ interface BackgroundAlertsNativePlugin {
     newsEnabled: boolean;
     language: 'fr' | 'en';
     favoriteRules: Array<{ symbol: string; keywords: string[] }>;
+    sourceRules?: Array<{ id: string; label: string; patterns: string[] }>;
     seenKeys?: string[];
     seenTokens?: Array<{ sentAt: number; tokens: string[] }>;
   }): Promise<{ scheduled: boolean }>;
@@ -79,6 +147,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   macroEnabled: true,
   macroLeadMinutes: 15,
   newsEnabled: true,
+  newsSources: [],
 };
 
 export function loadNotificationPrefs(): NotificationPrefs {
@@ -94,6 +163,7 @@ export function loadNotificationPrefs(): NotificationPrefs {
       macroEnabled: parsed?.macroEnabled !== false,
       macroLeadMinutes: validLead,
       newsEnabled: parsed?.newsEnabled !== false,
+      newsSources: sanitizeNewsSources(parsed?.newsSources),
     };
   } catch {
     return DEFAULT_NOTIFICATION_PREFS;
@@ -789,72 +859,139 @@ export async function syncMacroNotifications(
   return macroSyncInFlight;
 }
 
-const SYMBOL_ALIASES: Record<string, string[]> = {
-  'XAU/USD': ['gold', 'xau', 'xauusd', 'bullion', 'or ', "l'or", 'once d or'],
-  'XAG/USD': [
-    'silver',
-    'xag',
-    'xagusd',
-    'argent metal',
-    'argent-metal',
-    'metal argent',
-    'once d argent',
-    'onces d argent',
-    'lingot d argent',
-    'prix de l argent',
-    'cours de l argent',
-    'marche de l argent',
-    'or et argent',
-  ],
-  'BTC/USD': ['bitcoin', 'btc'],
-  'ETH/USD': ['ethereum', 'ether', 'eth'],
-  'SOL/USD': ['solana', 'sol'],
-  'WTI/USD': ['wti', 'oil', 'crude', 'brent', 'petrole', 'baril', 'opec', 'opep'],
-  USOIL: ['wti', 'oil', 'crude', 'brent', 'petrole', 'baril', 'opec', 'opep'],
-  'BRENT/USD': ['brent', 'oil', 'crude', 'petrole', 'opec', 'opep'],
-  NAS100: ['nasdaq', 'nas100', 'qqq', 'ndx', 'tech stocks'],
-  NDX: ['nasdaq', 'ndx', 'nas100', 'qqq'],
-  SP500: ['s&p 500', 's&p', 'sp500', 'spx', 'spy'],
-  SPX: ['s&p 500', 's&p', 'spx', 'sp500', 'spy'],
-  US30: ['dow jones', 'dow', 'us30', 'dji'],
-  DJI: ['dow jones', 'dow', 'dji'],
-  DXY: ['dollar index', 'dxy', 'greenback', 'us dollar', 'dollar'],
-  'EUR/USD': ['eur/usd', 'eurusd', 'euro', 'ecb', 'bce'],
-  'GBP/USD': ['gbp/usd', 'gbpusd', 'pound', 'sterling', 'boe'],
-  'USD/JPY': ['usd/jpy', 'usdjpy', 'yen', 'boj'],
-  'USD/CAD': ['usd/cad', 'usdcad', 'loonie', 'bank of canada', 'boc'],
-  'USD/CHF': ['usd/chf', 'usdchf', 'franc suisse', 'snb'],
+const GOLD_ALIASES = [
+  'gold',
+  'xau',
+  'xauusd',
+  'xau/usd',
+  'bullion',
+  'spot gold',
+  'gold price',
+  "once d'or",
+  "onces d'or",
+  "prix de l'or",
+  "cours de l'or",
+  "marche de l'or",
+  "lingot d'or",
+  'or physique',
+  'or spot',
+  'metal jaune',
+  'or et argent',
+  'or/usd',
+];
+
+const SILVER_ALIASES = [
+  'silver',
+  'xag',
+  'xagusd',
+  'xag/usd',
+  'argent metal',
+  'argent-metal',
+  'metal argent',
+  "once d'argent",
+  "onces d'argent",
+  "lingot d'argent",
+  "prix de l'argent",
+  "cours de l'argent",
+  "marche de l'argent",
+  'or et argent',
+];
+
+const OIL_ALIASES = ['wti', 'oil', 'crude', 'brent', 'petrole', 'baril', 'opec', 'opep'];
+const DXY_ALIASES = ['dxy', 'usdx', 'dollar index', 'usd index', 'indice dollar', 'greenback', 'us dollar'];
+const NASDAQ_ALIASES = ['nasdaq', 'nas100', 'qqq', 'ndx', 'tech stocks'];
+const SP500_ALIASES = ['s&p 500', 's&p', 'sp500', 'us500', 'spx', 'spy'];
+const DOW_ALIASES = ['dow jones', 'dow', 'us30', 'dji'];
+
+// Keys are normalized (uppercase, no slashes/spaces/hyphens) so XAUUSD, XAU/USD, BTC, BTC/USD all match cleanly
+const SYMBOL_ALIASES_NORMALIZED: Record<string, string[]> = {
+  XAUUSD: GOLD_ALIASES,
+  XAU: GOLD_ALIASES,
+  GOLD: GOLD_ALIASES,
+  XAGUSD: SILVER_ALIASES,
+  XAG: SILVER_ALIASES,
+  SILVER: SILVER_ALIASES,
+  BTCUSD: ['bitcoin', 'btc'],
+  BTC: ['bitcoin', 'btc'],
+  ETHUSD: ['ethereum', 'ether', 'eth'],
+  ETH: ['ethereum', 'ether', 'eth'],
+  SOLUSD: ['solana', 'sol'],
+  SOL: ['solana', 'sol'],
+  XRPUSD: ['ripple', 'xrp'],
+  XRP: ['ripple', 'xrp'],
+  WTIUSD: OIL_ALIASES,
+  WTI: OIL_ALIASES,
+  USOIL: OIL_ALIASES,
+  OIL: OIL_ALIASES,
+  BRENTUSD: OIL_ALIASES,
+  BRENT: OIL_ALIASES,
+  NAS100: NASDAQ_ALIASES,
+  NDX: NASDAQ_ALIASES,
+  NASDAQ: NASDAQ_ALIASES,
+  US500: SP500_ALIASES,
+  SP500: SP500_ALIASES,
+  SPX: SP500_ALIASES,
+  US30: DOW_ALIASES,
+  DJI: DOW_ALIASES,
+  GER40: ['dax', 'ger40', 'dax 40'],
+  DAX: ['dax', 'ger40', 'dax 40'],
+  FRA40: ['cac 40', 'cac40', 'fra40'],
+  CAC40: ['cac 40', 'cac40', 'fra40'],
+  UK100: ['ftse 100', 'ftse', 'uk100'],
+  JPN225: ['nikkei', 'jp225', 'jpn225'],
+  JP225: ['nikkei', 'jp225', 'jpn225'],
+  DXY: DXY_ALIASES,
+  USDX: DXY_ALIASES,
+  EURUSD: ['eur/usd', 'eurusd', 'euro', 'ecb', 'bce'],
+  GBPUSD: ['gbp/usd', 'gbpusd', 'pound', 'sterling', 'boe'],
+  USDJPY: ['usd/jpy', 'usdjpy', 'yen', 'boj'],
+  USDCAD: ['usd/cad', 'usdcad', 'loonie', 'bank of canada', 'boc'],
+  AUDUSD: ['aud/usd', 'audusd', 'aussie', 'rba'],
+  USDCHF: ['usd/chf', 'usdchf', 'franc suisse', 'snb'],
   NVDA: ['nvidia', 'nvda'],
   AAPL: ['apple', 'aapl'],
   MSFT: ['microsoft', 'msft'],
   TSLA: ['tesla', 'tsla'],
   AMZN: ['amazon', 'amzn'],
   GOOGL: ['google', 'alphabet', 'googl'],
+  GOOG: ['google', 'alphabet', 'goog'],
   META: ['meta', 'facebook'],
+  AMD: ['amd', 'advanced micro devices'],
+  NFLX: ['netflix', 'nflx'],
 };
+
+function normalizeSymbolKey(sym: string): string {
+  return sym.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
 
 function normalizeText(input: string): string {
   return ` ${input
     .toLowerCase()
+    .replace(/[’‘]/g, "'")
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')} `;
 }
 
 function getKeywordsForSymbol(sym: string, assets: Asset[]): string[] {
+  const normKey = normalizeSymbolKey(sym);
   const upper = sym.toUpperCase();
   const keywords = new Set<string>();
-  const preset = SYMBOL_ALIASES[upper];
+  const preset = SYMBOL_ALIASES_NORMALIZED[normKey];
   if (preset) {
     preset.forEach((k) => keywords.add(normalizeText(k).trim()));
   } else {
     const base = upper.split('/')[0].replace(/[^A-Z0-9]/g, '');
     if (base.length >= 3) keywords.add(base.toLowerCase());
-    const foundAsset = assets.find((a) => a.symbol.toUpperCase() === upper);
+    if (normKey.length >= 3 && normKey !== base) keywords.add(normKey.toLowerCase());
+    const foundAsset = assets.find(
+      (a) => a.symbol.toUpperCase() === upper || normalizeSymbolKey(a.symbol) === normKey
+    );
     if (foundAsset?.name) {
       const cleanName = foundAsset.name
         .split(/[/()]/)[0]
         .trim()
         .toLowerCase()
+        .replace(/[’‘]/g, "'")
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
       if (cleanName.length >= 3) keywords.add(cleanName);
@@ -864,6 +1001,7 @@ function getKeywordsForSymbol(sym: string, assets: Asset[]): string[] {
 }
 
 function findMatchedFavorites(item: NewsItem, favorites: string[], assets: Asset[]): string[] {
+  if (!favorites.length) return [];
   const text = normalizeText(`${item.title} ${item.summary || ''}`);
   const hits: string[] = [];
   for (const sym of favorites) {
@@ -879,9 +1017,29 @@ function findMatchedFavorites(item: NewsItem, favorites: string[], assets: Asset
   return hits;
 }
 
+function getActiveSourceRules(selectedSources?: string[]): NewsSourceOption[] {
+  const validIds = new Set(sanitizeNewsSources(selectedSources));
+  if (validIds.size === 0) return [];
+  return NEWS_NOTIF_SOURCES.filter((s) => validIds.has(s.id));
+}
+
+function findMatchedSources(item: NewsItem, sourceRules: NewsSourceOption[]): string[] {
+  if (!sourceRules.length) return [];
+  const haystack = normalizeText(
+    `${item.source || ''} ${(item.authors || []).join(' ')} ${item.url || ''}`
+  );
+  const hits: string[] = [];
+  for (const rule of sourceRules) {
+    if (rule.patterns.some((p) => haystack.includes(p))) {
+      hits.push(rule.label);
+    }
+  }
+  return hits;
+}
+
 /**
- * Syncs favorite asset matching rules, notification prefs, language, and dedup keys
- * to Android's native JobService so favorite news alerts fire even when the app is closed.
+ * Syncs News watchlist symbol rules, optional source rules, notification prefs, language, and dedup keys
+ * to Android's native JobService so alerts fire even when the app is closed.
  */
 export async function syncBackgroundNewsConfig(
   favoriteSymbols: string[],
@@ -897,12 +1055,18 @@ export async function syncBackgroundNewsConfig(
     const favoriteRules = favoriteSymbols
       .map((symbol) => ({ symbol, keywords: getKeywordsForSymbol(symbol, assets) }))
       .filter((r) => r.keywords.length > 0);
+    const sourceRules = getActiveSourceRules(prefs.newsSources).map((s) => ({
+      id: s.id,
+      label: s.label,
+      patterns: s.patterns,
+    }));
 
     await BackgroundAlertsNative.configure({
       enabled: prefs.enabled,
       newsEnabled: prefs.newsEnabled,
       language,
       favoriteRules,
+      sourceRules,
       seenKeys: Array.from(seen.keys()).slice(-SEEN_MAX_ENTRIES),
       seenTokens: memoryRecentSentTokens.slice(-TOKENS_MAX_ENTRIES).map((entry) => ({
         sentAt: entry.sentAt,
@@ -944,9 +1108,9 @@ async function mergeNativeBackgroundSeen(now: number, seen: Map<string, number>)
 }
 
 /**
- * Checks incoming live news against the user's selected favorite symbols, updates dedup sets
- * (synced with native Android background JobService), and NEVER shows popup notifications
- * while the app is open in the foreground.
+ * Checks incoming live news strictly against the user's News watchlist tickers (and any explicitly
+ * chosen news sources), updates dedup sets (synced with native Android background JobService),
+ * and NEVER shows popup notifications while the app is open in the foreground.
  */
 export async function notifyFavoriteNews(
   newsItems: NewsItem[],
@@ -982,8 +1146,14 @@ export async function notifyFavoriteNews(
     }
 
     const suppressForegroundPopup = isAppInForeground();
+    const activeSourceRules = getActiveSourceRules(prefs.newsSources);
 
-    if (!prefs.enabled || !prefs.newsEnabled || favoriteSymbols.length === 0 || suppressForegroundPopup) {
+    if (
+      !prefs.enabled ||
+      !prefs.newsEnabled ||
+      (favoriteSymbols.length === 0 && activeSourceRules.length === 0) ||
+      suppressForegroundPopup
+    ) {
       for (const item of newsItems) {
         const { allKeys } = getItemDedupKeys(item);
         allKeys.forEach((k) => seen.set(k, now));
@@ -994,7 +1164,7 @@ export async function notifyFavoriteNews(
       return 0;
     }
 
-    const newMatches: Array<{ item: NewsItem; hits: string[]; titleKey: string }> = [];
+    const newMatches: Array<{ item: NewsItem; labels: string[]; titleKey: string }> = [];
     const batchSeenTitles = new Set<string>();
 
     for (const item of newsItems) {
@@ -1017,12 +1187,14 @@ export async function notifyFavoriteNews(
       const tokens = tokenizeTitle(item.title);
       if (isNearDuplicateTokens(tokens, now)) continue;
 
-      const hits = findMatchedFavorites(item, favoriteSymbols, assets);
-      if (hits.length > 0) {
+      const tickerHits = findMatchedFavorites(item, favoriteSymbols, assets);
+      const sourceHits = findMatchedSources(item, activeSourceRules);
+      if (tickerHits.length > 0 || sourceHits.length > 0) {
         if (tokens.size >= 4) {
           memoryRecentSentTokens.push({ tokens, sentAt: now });
         }
-        newMatches.push({ item, hits, titleKey });
+        const labels = tickerHits.length > 0 ? tickerHits : sourceHits;
+        newMatches.push({ item, labels, titleKey });
       }
     }
 
@@ -1038,12 +1210,12 @@ export async function notifyFavoriteNews(
     if (Capacitor.isNativePlatform()) {
       try {
         await ensureNotificationChannels();
-        const notifications: ScheduleOptions['notifications'] = toSend.map(({ item, hits, titleKey }) => {
+        const notifications: ScheduleOptions['notifications'] = toSend.map(({ item, labels, titleKey }) => {
           // Deterministic ID per article headline prevents Android from stacking duplicates
           const deterministicId = NEWS_ID_BASE + (hashString(titleKey) % NEWS_ID_SPAN);
           return {
             id: deterministicId,
-            title: `📰 ${hits.slice(0, 2).join(' · ')} — ${item.source || (isFr ? 'Actualité' : 'News')}`,
+            title: `📰 ${labels.slice(0, 2).join(' · ')} — ${item.source || (isFr ? 'Actualité' : 'News')}`,
             body: item.title,
             largeBody: item.title,
             summaryText: summaryLabel,
@@ -1087,9 +1259,9 @@ export async function notifyFavoriteNews(
     }
 
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      toSend.forEach(({ item, hits, titleKey }) => {
+      toSend.forEach(({ item, labels, titleKey }) => {
         try {
-          new Notification(`📰 ${hits.slice(0, 2).join(' · ')} — ${item.source || 'News'}`, {
+          new Notification(`📰 ${labels.slice(0, 2).join(' · ')} — ${item.source || 'News'}`, {
             body: item.title,
             icon: WEB_NOTIF_ICON,
             tag: `news-${hashString(titleKey)}`,

@@ -15,7 +15,8 @@
     "cap:android": "vite build && npx cap sync android && npx cap open android",
     "cap:ios": "vite build && npx cap sync ios && npx cap open ios",
     "android:apk": "vite build && npx cap sync android && cd android && ./gradlew assembleDebug",
-    "android:release": "vite build && npx cap sync android && cd android && ./gradlew assembleRelease"
+    "android:release": "vite build && npx cap sync android && cd android && ./gradlew assembleRelease",
+    "windows:build": "npm run build:web && node electron/build-prep.mjs && npm --prefix electron install && npm --prefix electron run dist:win"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
@@ -31,10 +32,8 @@
     "express": "^4.21.2",
     "firebase": "^12.17.1",
     "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "react-markdown": "^10.1.0",
     "recharts": "^3.10.1",
     "vite": "^6.2.3",
     "vite-plugin-pwa": "^2.0.0"

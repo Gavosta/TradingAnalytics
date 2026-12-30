@@ -287,7 +287,7 @@ export function evaluateMarketDecision(
     allAssets.find((a) => candidates.includes(a.symbol.toUpperCase()));
 
   const liveDxy = findLiveAsset(['DXY', 'USDX']);
-  const liveSilver = findLiveAsset(['XAG/USD']);
+  const liveSilver = findLiveAsset(['XAG/USD', 'XAGUSD', 'SILVER']);
   const liveOil = findLiveAsset(['WTI/USD', 'USOIL', 'BRENT/USD']);
 
   const dxyPrice = liveDxy?.price ? Number(liveDxy.price.toFixed(2)) : 0;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Download,
@@ -8,11 +8,16 @@ import {
   ExternalLink,
   ShieldCheck,
   Smartphone,
+  Monitor,
+  RotateCw,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  applyPwaUpdate,
   downloadAndInstallAndroidApk,
+  downloadWindowsUpdate,
   getGitHubReleasesUrl,
+  installDownloadedWindowsUpdate,
   openInstallPermissionSettings,
   UpdateCheckResult,
 } from '../services/appUpdaterService';
@@ -43,15 +48,24 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState(0);
+  const [windowsReadyToInstall, setWindowsReadyToInstall] = useState(false);
   const [installMessage, setInstallMessage] = useState<{
     type: 'info' | 'success' | 'error';
     text: string;
   } | null>(null);
   const [needsInstallPerm, setNeedsInstallPerm] = useState(false);
 
+  useEffect(() => {
+    setWindowsReadyToInstall(Boolean(updateInfo?.windowsDownloaded));
+  }, [updateInfo?.windowsDownloaded, updateInfo?.latestTag]);
+
   if (!isOpen) return null;
 
-  const handleDownloadAndInstall = async () => {
+  const isWin = Boolean(updateInfo?.isElectronWindows);
+  const isAndroid = Boolean(updateInfo?.isNativeAndroid);
+  const isPwaWeb = !isWin && !isAndroid;
+
+  const handleDownloadAndInstallAndroid = async () => {
     if (!updateInfo?.apkUrl || !updateInfo?.latestTag) return;
     setIsDownloading(true);
     setDownloadPercent(0);
@@ -97,6 +111,56 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
     }
   };
 
+  const handleDownloadWindows = async () => {
+    setIsDownloading(true);
+    setDownloadPercent(0);
+    setInstallMessage(null);
+
+    try {
+      await downloadWindowsUpdate((evt) => {
+        setDownloadPercent(evt.percent);
+      });
+      setWindowsReadyToInstall(true);
+      setInstallMessage({
+        type: 'success',
+        text: isFr
+          ? "Mise à jour téléchargée. Cliquez sur « Installer & Redémarrer » : vos données et votre session Google Drive sont conservées sans désinstaller."
+          : 'Update downloaded. Click "Install & Restart": your data and Google Drive session are preserved without uninstalling.',
+      });
+    } catch (err: any) {
+      setInstallMessage({
+        type: 'error',
+        text:
+          err?.message ||
+          (isFr
+            ? 'Échec du téléchargement de la mise à jour Windows.'
+            : 'Failed to download the Windows update.'),
+      });
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const handleInstallWindows = async () => {
+    setInstallMessage({
+      type: 'info',
+      text: isFr
+        ? "Installation en cours et redémarrage automatique de TradingAnalytics..."
+        : 'Installing update and restarting TradingAnalytics automatically...',
+    });
+    await installDownloadedWindowsUpdate();
+  };
+
+  const handleApplyPwa = async () => {
+    setInstallMessage({
+      type: 'info',
+      text: isFr
+        ? 'Application de la nouvelle version et rechargement...'
+        : 'Applying new version and reloading...',
+    });
+    await applyPwaUpdate();
+  };
+
   const releaseDateLabel = updateInfo?.publishedAt
     ? new Date(updateInfo.publishedAt).toLocaleDateString(isFr ? 'fr-FR' : 'en-US', {
         day: '2-digit',
@@ -108,6 +172,8 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   const cleanNotes = updateInfo?.releaseNotes
     ? updateInfo.releaseNotes.replace(/\*\*|`/g, '').trim()
     : null;
+
+  const activeSizeBytes = isWin ? updateInfo?.winExeSizeBytes : updateInfo?.apkSizeBytes;
 
   return (
     <div
@@ -122,15 +188,23 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
-              <Smartphone className="w-4 h-4" />
+              {isAndroid ? <Smartphone className="w-4 h-4" /> : <Monitor className="w-4 h-4" />}
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-100">
-                {isFr ? 'Mise à jour GitHub' : 'GitHub App Update'}
+                {isWin
+                  ? isFr
+                    ? 'Mise à jour Windows'
+                    : 'Windows Update'
+                  : isAndroid
+                  ? isFr
+                    ? 'Mise à jour Android'
+                    : 'Android Update'
+                  : isFr
+                  ? 'Mises à jour & Application Windows'
+                  : 'Updates & Windows App'}
               </h2>
-              <p className="text-[11px] text-slate-400">
-                Gavosta/TradingAnalytics
-              </p>
+              <p className="text-[11px] text-slate-400">Gavosta/TradingAnalytics</p>
             </div>
           </div>
           <button
@@ -152,13 +226,18 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 {isFr ? 'Version installée' : 'Installed version'}
               </p>
               <p className="text-sm font-bold font-mono text-slate-100 mt-0.5">
-                {updateInfo?.isNativeAndroid
-                  ? `v${updateInfo.currentVersion}`
-                  : isFr
-                  ? 'Web / PWA'
+                {isWin
+                  ? `v${updateInfo?.currentVersion || '1.0.0'}`
+                  : isAndroid
+                  ? `v${updateInfo?.currentVersion || '1.0.0'}`
                   : 'Web / PWA'}
               </p>
-              {updateInfo?.isNativeAndroid && updateInfo.currentBuild > 0 && (
+              {isWin && (
+                <p className="text-[10px] text-slate-500">
+                  {updateInfo?.isElectronPackaged ? 'Windows Desktop' : isFr ? 'Mode dev' : 'Dev mode'}
+                </p>
+              )}
+              {isAndroid && updateInfo && updateInfo.currentBuild > 0 && (
                 <p className="text-[10px] text-slate-500 font-mono">
                   Build #{updateInfo.currentBuild}
                 </p>
@@ -185,7 +264,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           </div>
 
           {/* Status Banner */}
-          {updateInfo?.error && !isChecking && (
+          {updateInfo?.error && !isChecking && !updateInfo?.pwaUpdateAvailable && (
             <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
               <span>{updateInfo.error}</span>
@@ -197,15 +276,19 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               <Download className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
               <div>
                 <p className="font-semibold">
-                  {isFr
+                  {updateInfo.pwaUpdateAvailable && isPwaWeb
+                    ? isFr
+                      ? 'Nouvelle version Web / PWA prête à appliquer !'
+                      : 'New Web / PWA version ready to apply!'
+                    : isFr
                     ? `Nouvelle version ${updateInfo.latestTag} disponible !`
                     : `New version ${updateInfo.latestTag} available!`}
                 </p>
                 <p className="text-[11px] text-emerald-200/80 mt-0.5">
                   {isFr
-                    ? "La mise à jour s'installe par-dessus l'app actuelle sans perte de données."
-                    : 'Updates directly over the existing app without losing data.'}
-                  {updateInfo.apkSizeBytes ? ` (${formatBytes(updateInfo.apkSizeBytes)})` : ''}
+                    ? "La mise à jour s'installe par-dessus l'app actuelle sans désinstaller ni perdre vos données."
+                    : 'Updates directly over the existing app without uninstalling or losing data.'}
+                  {activeSizeBytes ? ` (${formatBytes(activeSizeBytes)})` : ''}
                 </p>
               </div>
             </div>
@@ -215,13 +298,17 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
             <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 text-xs flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
               <span>
-                {updateInfo.isNativeAndroid
+                {isWin
+                  ? isFr
+                    ? 'Votre application Windows est déjà à jour.'
+                    : 'Your Windows app is already up to date.'
+                  : isAndroid
                   ? isFr
                     ? 'Votre application Android est déjà à jour.'
                     : 'Your Android app is already up to date.'
                   : isFr
-                  ? 'Le dernier APK Android est prêt à télécharger depuis GitHub Releases.'
-                  : 'The latest Android APK is ready to download from GitHub Releases.'}
+                  ? 'Votre version Web / PWA est à jour. Vous pouvez aussi télécharger l’installateur Windows (.exe) ou Android (.apk).'
+                  : 'Your Web / PWA version is up to date. You can also download the Windows (.exe) or Android (.apk) installer.'}
               </span>
             </div>
           )}
@@ -244,7 +331,13 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               <div className="flex items-center justify-between text-xs text-cyan-300 font-semibold">
                 <span className="flex items-center gap-1.5">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  {isFr ? 'Téléchargement de l’APK...' : 'Downloading APK...'}
+                  {isWin
+                    ? isFr
+                      ? 'Téléchargement de la mise à jour Windows...'
+                      : 'Downloading Windows update...'
+                    : isFr
+                    ? 'Téléchargement de l’APK...'
+                    : 'Downloading APK...'}
                 </span>
                 <span className="font-mono">{downloadPercent}%</span>
               </div>
@@ -279,10 +372,50 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
 
           {/* Action Buttons */}
           <div className="space-y-2 pt-1">
-            {updateInfo?.isNativeAndroid && updateInfo.apkUrl && updateInfo.hasUpdate && (
+            {/* Windows Electron in-place update */}
+            {isWin && updateInfo?.isElectronPackaged && windowsReadyToInstall && (
               <button
                 type="button"
-                onClick={handleDownloadAndInstall}
+                onClick={handleInstallWindows}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" />
+                <span>
+                  {isFr ? 'Installer & Redémarrer' : 'Install & Restart'}
+                </span>
+              </button>
+            )}
+
+            {isWin &&
+              updateInfo?.isElectronPackaged &&
+              updateInfo.hasUpdate &&
+              !windowsReadyToInstall && (
+                <button
+                  type="button"
+                  onClick={handleDownloadWindows}
+                  disabled={isDownloading}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  {isDownloading ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isDownloading
+                      ? `${downloadPercent}%`
+                      : isFr
+                      ? `Télécharger & Installer ${updateInfo.latestTag || ''}`
+                      : `Download & Install ${updateInfo.latestTag || ''}`}
+                  </span>
+                </button>
+              )}
+
+            {/* Android APK in-place update */}
+            {isAndroid && updateInfo?.apkUrl && updateInfo.hasUpdate && (
+              <button
+                type="button"
+                onClick={handleDownloadAndInstallAndroid}
                 disabled={isDownloading}
                 className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
@@ -297,6 +430,20 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                     : isFr
                     ? `Télécharger & Installer ${updateInfo.latestTag}`
                     : `Download & Install ${updateInfo.latestTag}`}
+                </span>
+              </button>
+            )}
+
+            {/* Web / PWA Service Worker reload */}
+            {isPwaWeb && updateInfo?.pwaUpdateAvailable && (
+              <button
+                type="button"
+                onClick={handleApplyPwa}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" />
+                <span>
+                  {isFr ? 'Recharger pour mettre à jour' : 'Reload to update'}
                 </span>
               </button>
             )}
@@ -327,16 +474,56 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 <span>{isFr ? 'Vérifier' : 'Check now'}</span>
               </button>
 
+              {isWin ? (
+                <a
+                  href={updateInfo?.winExeUrl || updateInfo?.releaseUrl || getGitHubReleasesUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isFr ? 'Windows .exe' : 'Windows .exe'}</span>
+                </a>
+              ) : (
+                <a
+                  href={updateInfo?.apkUrl || updateInfo?.releaseUrl || getGitHubReleasesUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isFr ? 'GitHub APK' : 'GitHub APK'}</span>
+                </a>
+              )}
+            </div>
+
+            {isPwaWeb && (
               <a
-                href={updateInfo?.apkUrl || updateInfo?.releaseUrl || getGitHubReleasesUrl()}
+                href={updateInfo?.winExeUrl || updateInfo?.releaseUrl || getGitHubReleasesUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>{isFr ? 'GitHub APK' : 'GitHub APK'}</span>
+                <Monitor className="w-3.5 h-3.5" />
+                <span>
+                  {updateInfo?.winExeUrl
+                    ? isFr
+                      ? `Télécharger Windows (.exe)${
+                          updateInfo.winExeSizeBytes
+                            ? ` — ${formatBytes(updateInfo.winExeSizeBytes)}`
+                            : ''
+                        }`
+                      : `Download Windows (.exe)${
+                          updateInfo.winExeSizeBytes
+                            ? ` — ${formatBytes(updateInfo.winExeSizeBytes)}`
+                            : ''
+                        }`
+                    : isFr
+                    ? 'Releases GitHub (Windows .exe)'
+                    : 'GitHub Releases (Windows .exe)'}
+                </span>
               </a>
-            </div>
+            )}
           </div>
         </div>
       </div>

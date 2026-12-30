@@ -31,3 +31,9 @@ ios/App/*.xcodeproj/xcuserdata/
 # Temporary chat attachments / screenshots
 public/assets/aistudio/
 
+# Electron Windows desktop build artifacts
+electron/node_modules/
+electron/web/
+electron/server/
+electron/release/
+electron/build/

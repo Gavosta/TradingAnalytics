@@ -14,15 +14,15 @@ export interface ForexFactoryRawEvent {
 }
 
 export const COUNTRY_MAP: Record<string, { flag: string; currency: string; name: string }> = {
-  USD: { flag: '🇺🇸 US', currency: 'USD', name: 'États-Unis' },
-  EUR: { flag: '🇪🇺 EU', currency: 'EUR', name: 'Zone Euro' },
-  GBP: { flag: '🇬🇧 UK', currency: 'GBP', name: 'Royaume-Uni' },
-  JPY: { flag: '🇯🇵 JP', currency: 'JPY', name: 'Japon' },
-  CAD: { flag: '🇨🇦 CA', currency: 'CAD', name: 'Canada' },
-  AUD: { flag: '🇦🇺 AU', currency: 'AUD', name: 'Australie' },
-  NZD: { flag: '🇳🇿 NZ', currency: 'NZD', name: 'Nouvelle-Zélande' },
-  CHF: { flag: '🇨🇭 CH', currency: 'CHF', name: 'Suisse' },
-  CNY: { flag: '🇨🇳 CN', currency: 'CNY', name: 'Chine' },
+  USD: { flag: 'US', currency: 'USD', name: 'États-Unis' },
+  EUR: { flag: 'EU', currency: 'EUR', name: 'Zone Euro' },
+  GBP: { flag: 'UK', currency: 'GBP', name: 'Royaume-Uni' },
+  JPY: { flag: 'JP', currency: 'JPY', name: 'Japon' },
+  CAD: { flag: 'CA', currency: 'CAD', name: 'Canada' },
+  AUD: { flag: 'AU', currency: 'AUD', name: 'Australie' },
+  NZD: { flag: 'NZ', currency: 'NZD', name: 'Nouvelle-Zélande' },
+  CHF: { flag: 'CH', currency: 'CHF', name: 'Suisse' },
+  CNY: { flag: 'CN', currency: 'CNY', name: 'Chine' },
 };
 
 const FF_CLIENT_CACHE_KEY = 'trading_app_last_ff_events_v1';
@@ -186,7 +186,7 @@ export function parseForexFactoryData(rawEvents: ForexFactoryRawEvent[]): MacroE
 
     const countryCode = String(item.country || 'USD').toUpperCase();
     const countryInfo = COUNTRY_MAP[countryCode] || {
-      flag: `🏳️ ${countryCode}`,
+      flag: countryCode,
       currency: countryCode,
       name: countryCode,
     };

@@ -1,4 +1,4 @@
-name: Build Android APK & Apple iOS
+name: Build Android APK, Apple iOS & Windows EXE
 
 on:
   push:
@@ -7,6 +7,11 @@ on:
     branches: [main, master]
   workflow_dispatch:
     inputs:
+      build_windows:
+        description: 'Compiler aussi Windows (.exe)'
+        type: boolean
+        required: false
+        default: true
       build_ios:
         description: 'Compiler aussi Apple iOS (.ipa)'
         type: boolean
@@ -308,13 +313,75 @@ jobs:
           path: ios/App/build/Build/Products/Release-iphoneos/TradingAnalytics-Apple-iOS-*.ipa
           if-no-files-found: error
 
+  build-windows-exe:
+    name: Build Windows (.exe)
+    needs: compute-version
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_windows }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install root dependencies
+        run: |
+          if (Test-Path package-lock.json) {
+            npm ci
+          } else {
+            npm install
+          }
+
+      - name: Build web assets & PWA
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
+          VITE_FINNHUB_API_KEY: ${{ secrets.VITE_FINNHUB_API_KEY || '' }}
+          VITE_TWELVEDATA_API_KEY: ${{ secrets.VITE_TWELVEDATA_API_KEY || '' }}
+          VITE_POLYGON_API_KEY: ${{ secrets.VITE_POLYGON_API_KEY || '' }}
+          VITE_MARKETAUX_API_KEY: ${{ secrets.VITE_MARKETAUX_API_KEY || '' }}
+        run: npm run build:web
+
+      - name: Apply version ${{ needs.compute-version.outputs.version_tag }} to Electron app
+        shell: pwsh
+        run: |
+          $pkgPath = "electron/package.json"
+          $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+          $pkg.version = "${{ needs.compute-version.outputs.version_name }}"
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content $pkgPath -Encoding UTF8
+
+      - name: Bundle web & embedded Express server for Electron
+        run: node electron/build-prep.mjs
+
+      - name: Install Electron dependencies
+        working-directory: electron
+        run: npm install
+
+      - name: Build Windows NSIS installer (.exe + latest.yml)
+        working-directory: electron
+        run: npm run dist:win
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: TradingAnalytics-Windows-EXE
+          path: |
+            electron/release/*.exe
+            electron/release/*.blockmap
+            electron/release/latest.yml
+          if-no-files-found: error
+
   publish-github-release:
-    name: Publish Versioned Release (APK & IPA)
-    needs: [compute-version, build-android-apk, build-apple-ios]
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && needs.build-android-apk.result == 'success'
+    name: Publish Versioned Release (APK, IPA & Windows EXE)
+    needs: [compute-version, build-android-apk, build-apple-ios, build-windows-exe]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && (needs.build-android-apk.result == 'success' || needs.build-windows-exe.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
+        if: needs.build-android-apk.result == 'success'
         uses: actions/download-artifact@v7
         with:
           name: TradingAnalytics-Android-APK
@@ -327,10 +394,18 @@ jobs:
           name: TradingAnalytics-Apple-iOS-IPA
           path: release-files
 
+      - name: Download Windows EXE Installer
+        if: needs.build-windows-exe.result == 'success'
+        uses: actions/download-artifact@v7
+        with:
+          name: TradingAnalytics-Windows-EXE
+          path: release-files
+
       - name: Create Versioned GitHub Release (${{ needs.compute-version.outputs.version_tag }})
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p release-files
           TAG="${{ needs.compute-version.outputs.version_tag }}"
           BUILD_NUM="${{ needs.compute-version.outputs.version_code }}"
           SHA1=$(cat release-files/apk-sha1.txt 2>/dev/null || echo "N/A")
@@ -341,7 +416,7 @@ jobs:
           else
             SIGN_LABEL="Clé debug temporaire (ajoutez les Secrets ANDROID_KEYSTORE_* pour un SHA-1 fixe)"
           fi
-          NOTES=$(printf "Mise à jour automatique **%s** (Build #%s) depuis le commit \`%s\`.\n\n**Signature APK** : %s\n**Empreinte SHA-1 APK (pour Google Cloud OAuth Android)** : \`%s\`" "$TAG" "$BUILD_NUM" "${{ github.sha }}" "$SIGN_LABEL" "$SHA1")
+          NOTES=$(printf "Mise à jour automatique **%s** (Build #%s) depuis le commit \`%s\`.\n\n**Windows (.exe)** : Installation par-dessus l'ancienne version sans désinstaller (mises à jour automatiques intégrées via \`latest.yml\`).\n**Signature APK** : %s\n**Empreinte SHA-1 APK (pour Google Cloud OAuth Android)** : \`%s\`" "$TAG" "$BUILD_NUM" "${{ github.sha }}" "$SIGN_LABEL" "$SHA1")
           gh release create "$TAG" release-files/* \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \

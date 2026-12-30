@@ -164,14 +164,27 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
     let cat: AssetCategory = 'stocks';
     let decimals = 2;
 
-    if (cleanSym.includes('USD') || cleanSym.includes('/') || cleanSym.length === 6) {
+    const isDollarIndexAlias = /^(USDX|DXY|DX|DX1!)$/.test(cleanSym);
+    const isCommodityAlias = /^(XAU|GOLD|XAG|SILVER|ARGENT|XCU|COPPER|CUIVRE|XPT|PLATINUM|PLATINE|XPD|PALLADIUM|WTI|USOIL|UKOIL|BRENT|OIL|CRUDE|PETROLE|NATGAS|NGAS|NATURAL_GAS|GAZ|ALUMINUM|ALUMINIUM|WHEAT|BLE|CORN|MAIS|SOYBEAN|SOYBEANS|SOJA|SUGAR|SUCRE|COCOA|CACAO|COFFEE|CAFE|URANIUM)(\/USD|USD)?$/.test(cleanSym);
+    if (isDollarIndexAlias) {
+      cat = 'indices';
+      decimals = 3;
+    } else if (isCommodityAlias) {
+      cat = 'commodities';
+      if (/^(XAG|SILVER|ARGENT|XCU|COPPER|CUIVRE|NATGAS|NGAS|NATURAL_GAS|GAZ)/.test(cleanSym)) {
+        decimals = 3;
+      }
+    } else if (cleanSym.includes('USD') || cleanSym.includes('/') || cleanSym.length === 6) {
       if (cleanSym.includes('BTC') || cleanSym.includes('ETH') || cleanSym.includes('SOL') || cleanSym.includes('XRP')) {
         cat = 'crypto';
       } else if (cleanSym.includes('EUR') || cleanSym.includes('GBP') || cleanSym.includes('JPY') || cleanSym.includes('CHF')) {
         cat = 'forex';
         decimals = cleanSym.includes('JPY') ? 3 : 5;
-      } else if (cleanSym.includes('XAU') || cleanSym.includes('XAG') || cleanSym.includes('OIL') || cleanSym.includes('WTI')) {
+      } else if (cleanSym.includes('XAU') || cleanSym.includes('GOLD') || cleanSym.includes('XAG') || cleanSym.includes('SILVER') || cleanSym.includes('OIL') || cleanSym.includes('WTI')) {
         cat = 'commodities';
+        if (cleanSym.includes('XAG') || cleanSym.includes('SILVER')) {
+          decimals = 3;
+        }
       } else if (cleanSym.includes('/USD')) {
         cat = 'crypto';
         decimals = 4;

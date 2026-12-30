@@ -235,8 +235,8 @@ export const Header: React.FC<HeaderProps> = ({
                       ? `Mise à jour ${latestAppTag || ''} disponible sur GitHub`
                       : `Update ${latestAppTag || ''} available on GitHub`
                     : language === 'fr'
-                    ? 'Vérifier les mises à jour GitHub (APK)'
-                    : 'Check GitHub APK updates'
+                    ? 'Mises à jour (Windows / Android / PWA)'
+                    : 'Updates (Windows / Android / PWA)'
                 }
                 aria-label={language === 'fr' ? 'Mises à jour' : 'Updates'}
               >

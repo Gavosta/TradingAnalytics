@@ -1,0 +1,40 @@
+appId: com.tradinganalytics.wealthhub
+productName: TradingAnalytics
+copyright: "Copyright © 2026 TradingAnalytics"
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - main.cjs
+  - preload.cjs
+  - package.json
+  - web/**/*
+  - server/**/*
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
+  - "!release/**"
+
+win:
+  icon: build/icon.png
+  artifactName: "TradingAnalytics-Windows-Setup-v${version}.${ext}"
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TradingAnalytics
+
+publish:
+  - provider: github
+    owner: Gavosta
+    repo: TradingAnalytics
+    releaseType: release

@@ -1,0 +1,20 @@
+{
+  "name": "tradinganalytics-desktop",
+  "productName": "TradingAnalytics",
+  "description": "Plateforme d'analyse boursière, macroéconomie, journal de trading et portefeuille multi-devises.",
+  "version": "1.0.0",
+  "main": "main.cjs",
+  "private": true,
+  "author": "TradingAnalytics",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

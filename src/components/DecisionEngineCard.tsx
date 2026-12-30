@@ -24,6 +24,7 @@ import { MarketDecisionScore, Asset, Candle } from '../types';
 import { formatWithTimezone } from '../utils/timezone';
 import { MarketSessionsCard } from './MarketSessionsCard';
 import { useLanguage } from '../context/LanguageContext';
+import { CountryFlag } from './CountryFlag';
 
 interface DecisionEngineCardProps {
   decision: MarketDecisionScore;
@@ -54,14 +55,11 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
 
   const [lastSyncTime, setLastSyncTime] = useState<string>(() => formatNowTime());
 
-  // Clock display timer (does not trigger global network fetches every 2s)
+  // Reflect the actual time of the latest market/confluence data update (not a fake wall clock)
+  const latestCandleTime = candles.length > 0 ? candles[candles.length - 1].time : 0;
   useEffect(() => {
     setLastSyncTime(formatNowTime());
-    const timer = setInterval(() => {
-      setLastSyncTime(formatNowTime());
-    }, 2000);
-    return () => clearInterval(timer);
-  }, []);
+  }, [asset.symbol, asset.price, latestCandleTime, decision.totalScore]);
 
   const handleManualRefresh = () => {
     setIsRefreshing(true);
@@ -170,7 +168,14 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
 
         {/* 4 Pillars Compact Metrics Grid */}
         <div className="md:col-span-4 grid grid-cols-2 gap-x-4 gap-y-3 md:border-l md:border-slate-800 md:pl-5">
-          <div className="min-w-0">
+          <div
+            className="min-w-0 cursor-help"
+            title={
+              language === 'fr'
+                ? 'Poids 35 % : tendance EMA, momentum RSI/Stochastique, supports/résistances et volume sur la période affichée.'
+                : '35% weight: EMA trend, RSI/Stochastic momentum, support/resistance and volume on the active timeframe.'
+            }
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
               <TrendingUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="truncate">{t('decision.pillarTechnical', 'Technique (35%)')}</span>
@@ -180,7 +185,14 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
             </div>
           </div>
 
-          <div className="min-w-0">
+          <div
+            className="min-w-0 cursor-help"
+            title={
+              language === 'fr'
+                ? 'Poids 25 % : flux d’actualités géopolitiques, énergie/pétrole et risques systémiques impactant cet actif.'
+                : '25% weight: geopolitical headlines, oil/energy shocks and systemic risks affecting this asset.'
+            }
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
               <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="truncate">{t('decision.pillarGeo', 'Géopolitique (25%)')}</span>
@@ -190,7 +202,14 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
             </div>
           </div>
 
-          <div className="min-w-0">
+          <div
+            className="min-w-0 cursor-help"
+            title={
+              language === 'fr'
+                ? 'Poids 20 % : indice Fear & Greed en direct et biais des actualités récentes (haussier/baissier).'
+                : '20% weight: live Fear & Greed index and recent news sentiment bias.'
+            }
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
               <PieChart className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="truncate">{t('decision.pillarSentiment', 'Sentiment (20%)')}</span>
@@ -200,7 +219,14 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
             </div>
           </div>
 
-          <div className="min-w-0">
+          <div
+            className="min-w-0 cursor-help"
+            title={
+              language === 'fr'
+                ? 'Poids 20 % : impact et proximité des annonces macroéconomiques majeures (CPI, NFP, Fed, BCE).'
+                : '20% weight: impact and proximity of major macroeconomic releases (CPI, NFP, Fed, ECB).'
+            }
+          >
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
               <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="truncate">{t('decision.pillarMacro', 'Macro (20%)')}</span>
@@ -647,7 +673,7 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                     {/* Event details */}
                     <div className="space-y-1">
                       <div className="font-bold text-slate-100 text-sm flex items-center gap-2 flex-wrap">
-                        <span>{evt.country}</span>
+                        <CountryFlag code={evt.currency || evt.country} />
                         <span className="text-slate-200">{evt.event}</span>
                       </div>
                       <div className="text-[11px] text-slate-400 font-mono flex items-center gap-3 flex-wrap">

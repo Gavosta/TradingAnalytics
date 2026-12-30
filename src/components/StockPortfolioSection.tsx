@@ -250,12 +250,19 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
   useEffect(() => {
     syncLiveFxAndQuotes(false);
-    const interval = setInterval(() => syncLiveFxAndQuotes(false), 300_000);
+    const interval = setInterval(() => {
+      if (!document.hidden) syncLiveFxAndQuotes(false);
+    }, 300_000);
     const handleForceRefresh = () => syncLiveFxAndQuotes(true);
+    const handleVisibility = () => {
+      if (!document.hidden) syncLiveFxAndQuotes(false);
+    };
     window.addEventListener('app_force_refresh', handleForceRefresh);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       clearInterval(interval);
       window.removeEventListener('app_force_refresh', handleForceRefresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [syncLiveFxAndQuotes]);
 
@@ -579,7 +586,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg sm:text-2xl font-black text-slate-100 flex items-center gap-2">
-                    <span>{t('portfolio.title', 'Portefeuille d\'Actifs & Multi-Devises')}</span>
+                    <span>{t('portfolio.title', "Portefeuille d'Actifs")}</span>
                   </h2>
                 </div>
               </div>
@@ -1090,32 +1097,6 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
             </div>
             <div>
               <h4 className="text-base font-bold text-slate-200">Votre Portefeuille est Actuellement Vide</h4>
-              <p className="text-xs text-slate-400 max-w-md mx-auto mt-1">
-                Commencez par ajouter vos actions, cryptomonnaies, indices ou ETFs pour suivre la valeur globale et vos gains de portefeuille en temps réel.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <button
-                onClick={() => handleOpenAdd('ACTION')}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs shadow-md transition-all flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Ajouter une Action</span>
-              </button>
-              <button
-                onClick={() => handleOpenAdd('CRYPTO')}
-                className="px-4 py-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 font-bold text-xs transition-all flex items-center gap-1.5"
-              >
-                <Coins className="w-4 h-4" />
-                <span>Ajouter une Crypto</span>
-              </button>
-              <button
-                onClick={() => handleOpenAdd('INDICE')}
-                className="px-4 py-2 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 font-bold text-xs transition-all flex items-center gap-1.5"
-              >
-                <LineChart className="w-4 h-4" />
-                <span>Ajouter un Indice</span>
-              </button>
             </div>
           </div>
         ) : filteredPortfolio.length === 0 ? (

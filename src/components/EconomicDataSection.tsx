@@ -20,6 +20,7 @@ import { Asset } from '../types';
 import { formatWithTimezone, getNowPartsInOffset } from '../utils/timezone';
 import { fetchForexFactoryEvents } from '../services/forexFactoryService';
 import { useLanguage } from '../context/LanguageContext';
+import { CountryFlag } from './CountryFlag';
 
 export interface MacroEvent {
   id: string;
@@ -202,8 +203,17 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
   // Device Clock
   const [now, setNow] = useState(new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!document.hidden) setNow(new Date());
+    }, 1000);
+    const onVis = () => {
+      if (!document.hidden) setNow(new Date());
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   const systemTimeFormatted = now.toLocaleTimeString(language === 'fr' ? 'fr-FR' : 'en-US', {
@@ -410,8 +420,10 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     };
     syncFF(true, true);
 
-    // Auto sync live macro feed every 30 seconds (silent background update)
-    const interval = setInterval(() => syncFF(false, false), 30000);
+    // Auto sync live macro feed every 30 seconds (pauses when tab is hidden)
+    const interval = setInterval(() => {
+      if (!document.hidden) syncFF(false, false);
+    }, 30000);
 
     const handleForceSync = () => syncFF(true, false);
     const handleVisibility = () => {
@@ -646,8 +658,9 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
               <span className="font-bold text-rose-300">
                 {language === 'fr' ? '⚡ Prochain Événement Majeur :' : '⚡ Next Major Event:'}
               </span>
-              <span className="font-mono text-slate-100 font-semibold bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
-                {nextHighImpactEvent.country} {nextHighImpactEvent.event}
+              <span className="inline-flex items-center gap-1.5 font-mono text-slate-100 font-semibold bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
+                <CountryFlag code={nextHighImpactEvent.currency || nextHighImpactEvent.country} />
+                <span>{nextHighImpactEvent.event}</span>
               </span>
               <span className="text-slate-400 font-mono">
                 📅 {nextHighImpactEvent.displayDateLabel} {language === 'fr' ? 'à' : 'at'} {nextHighImpactEvent.displayTime}
@@ -1094,9 +1107,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                     {language === 'fr' ? 'Données Économiques' : 'Economic Data'} ({filteredEvents.length} {language === 'fr' ? 'événements' : 'events'})
                   </span>
                 </span>
-                <span className="text-[11px] font-mono text-slate-400 font-normal">
-                  {language === 'fr' ? "Cliquer pour ouvrir l'analyse d'impact" : 'Click to open impact analysis'}
-                </span>
               </div>
 
               <div>
@@ -1171,8 +1181,9 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
                                   <div className="space-y-1">
                                     <div className="flex flex-wrap items-center gap-2">
-                                      <span className="font-bold text-slate-100 text-xs">
-                                        {evt.country}
+                                      <span className="inline-flex items-center gap-1.5 font-bold text-slate-100 text-xs">
+                                        <CountryFlag code={evt.currency || evt.country} />
+                                        <span className="font-mono text-[10px] text-slate-400">{evt.currency}</span>
                                       </span>
                                       <span className="font-semibold text-slate-200 text-xs">
                                         {evt.event}
@@ -1258,28 +1269,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
         <div className="lg:col-span-1">
           {selectedEvent ? (
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 sm:p-5 shadow-2xl lg:sticky lg:top-20 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
-                  <Info className="w-4 h-4 text-emerald-400" />
-                  <span>{language === 'fr' ? "Analyse d'Impact Macro" : 'Macro Impact Analysis'}</span>
-                </div>
-                <span
-                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
-                    selectedEvent.impact === 'FORT'
-                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                      : selectedEvent.impact === 'MOYEN'
-                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  }`}
-                >
-                  {selectedEvent.impact === 'FORT'
-                    ? (language === 'fr' ? 'FORT Impact' : 'HIGH Impact')
-                    : selectedEvent.impact === 'MOYEN'
-                    ? (language === 'fr' ? 'MOYEN Impact' : 'MEDIUM Impact')
-                    : (language === 'fr' ? 'FAIBLE Impact' : 'LOW Impact')}
-                </span>
-              </div>
-
               <div>
                 <div className="text-xs text-slate-400 font-mono mb-1">
                   {
@@ -1291,7 +1280,9 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                     formatWithTimezone(selectedEvent.date, selectedEvent.time, utcOffsetHours, language === 'en' ? 'en' : 'fr')
                       .formattedTime
                   }{' '}
-                  ({selectedEvent.country})
+                  <span className="inline-flex items-center gap-1 align-middle ml-1">
+                    (<CountryFlag code={selectedEvent.currency || selectedEvent.country} className="w-3.5 h-2.5 rounded-[1px] inline-block" /> {selectedEvent.currency})
+                  </span>
                 </div>
                 <h3 className="font-bold text-slate-100 text-base leading-tight">
                   {selectedEvent.event}

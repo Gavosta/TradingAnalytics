@@ -237,8 +237,17 @@ export const MarketSessionsCard: React.FC = () => {
   const [expandedOverlapId, setExpandedOverlapId] = useState<string | null>(null);
 
   useEffect(() => {
-    const interval = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) setNow(new Date());
+    }, 1000);
+    const onVis = () => {
+      if (!document.hidden) setNow(new Date());
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   const utcOffsetHours = -now.getTimezoneOffset() / 60;

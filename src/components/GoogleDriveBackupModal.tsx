@@ -29,6 +29,7 @@ import {
   formatBytes,
 } from '../services/googleDriveBackup';
 import { User } from '../services/firebase';
+import { normalizeUserSavedData, UserSavedData } from '../services/userPersistence';
 
 export type DriveSyncState = 'idle' | 'saving' | 'saved' | 'restoring' | 'error' | 'expired';
 
@@ -49,9 +50,11 @@ interface GoogleDriveBackupModalProps {
   onRestoreNow: () => Promise<void>;
   onDeleteBackup: () => Promise<void>;
   onSignOut: () => Promise<void>;
+  onExportJson?: () => void;
+  onImportJson?: (data: UserSavedData) => Promise<void>;
 }
 
-type ConfirmAction = null | 'overwrite' | 'restore' | 'delete';
+type ConfirmAction = null | 'overwrite' | 'restore' | 'delete' | 'import';
 
 export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
   isOpen,
@@ -70,12 +73,18 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
   onRestoreNow,
   onDeleteBackup,
   onSignOut,
+  onExportJson,
+  onImportJson,
 }) => {
   const { language } = useLanguage();
   const isFr = language === 'fr';
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [pendingImportData, setPendingImportData] = useState<UserSavedData | null>(null);
+  const [pendingImportName, setPendingImportName] = useState<string>('');
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
 
@@ -144,9 +153,51 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
             ? 'Fichier supprimé de Google Drive.'
             : 'File deleted from Google Drive.'
         );
+      } else if (action === 'import' && pendingImportData && onImportJson) {
+        await onImportJson(pendingImportData);
+        setPendingImportData(null);
+        setPendingImportName('');
+        setLocalSuccess(
+          isFr
+            ? 'Sauvegarde JSON importée et restaurée avec succès !'
+            : 'JSON backup imported and restored successfully!'
+        );
       }
     } catch {
       // displayed via driveError
+    }
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setLocalError(null);
+    setLocalSuccess(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawData =
+        parsed && typeof parsed === 'object' && parsed.data && typeof parsed.data === 'object'
+          ? parsed.data
+          : parsed;
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        throw new Error(
+          isFr
+            ? 'Format JSON invalide pour une sauvegarde TradingAnalytics.'
+            : 'Invalid JSON format for a TradingAnalytics backup.'
+        );
+      }
+      const normalized = normalizeUserSavedData(currentUser?.uid || 'gdrive', rawData as UserSavedData);
+      setPendingImportData(normalized);
+      setPendingImportName(file.name);
+      setConfirmAction('import');
+    } catch (err: any) {
+      setLocalError(
+        err?.message ||
+          (isFr ? 'Impossible de lire ce fichier JSON.' : 'Unable to read this JSON file.')
+      );
     }
   };
 
@@ -160,29 +211,9 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
               <HardDrive className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-100 flex flex-wrap items-center gap-1.5">
-                <span>{isFr ? 'Compte & Google Drive' : 'Account & Google Drive'}</span>
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded uppercase border ${
-                    isConnected
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                      : 'bg-amber-500/20 text-amber-300 border-amber-500/35'
-                  }`}
-                >
-                  {isConnected
-                    ? isFr
-                      ? 'Drive Actif'
-                      : 'Drive Active'
-                    : isFr
-                    ? 'Expiré'
-                    : 'Expired'}
-                </span>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-100">
+                Google Drive
               </h3>
-              <p className="text-xs text-slate-400">
-                {isFr
-                  ? 'Base de données unique stockée dans votre Google Drive'
-                  : 'Sole database stored in your Google Drive'}
-              </p>
             </div>
           </div>
 
@@ -233,6 +264,13 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
               </div>
             ))}
 
+          {localError && (
+            <div className="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-200 text-xs flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+              <span>{localError}</span>
+            </div>
+          )}
+
           {localSuccess && (
             <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
@@ -255,6 +293,10 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                       ? isFr
                         ? 'Recharger depuis Google Drive ?'
                         : 'Reload from Google Drive?'
+                      : confirmAction === 'import'
+                      ? isFr
+                        ? `Importer '${pendingImportName || 'sauvegarde.json'}' ?`
+                        : `Import '${pendingImportName || 'backup.json'}'?`
                       : isFr
                       ? `Supprimer '${BACKUP_FILE_NAME}' de Google Drive ?`
                       : `Delete '${BACKUP_FILE_NAME}' from Google Drive?`}
@@ -276,6 +318,10 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                               ? ` from ${new Date(fileInfo.modifiedTime).toLocaleString('en-US')}`
                               : ''
                           }.`
+                      : confirmAction === 'import'
+                      ? isFr
+                        ? `Vos données actuelles seront remplacées par ce fichier JSON (${pendingImportData?.journalEntries?.length || 0} trades, ${pendingImportData?.portfolioStocks?.length || 0} positions, ${pendingImportData?.newsTickers?.length || 0} favoris).`
+                        : `Your current data will be replaced with this JSON file (${pendingImportData?.journalEntries?.length || 0} trades, ${pendingImportData?.portfolioStocks?.length || 0} holdings, ${pendingImportData?.newsTickers?.length || 0} favorites).`
                       : isFr
                       ? 'Cette action supprimera définitivement votre fichier de données sur Google Drive et réinitialisera votre session en cours.'
                       : 'This will permanently delete the data file from your Google Drive and clear the current session.'}
@@ -286,7 +332,11 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmAction(null)}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    setPendingImportData(null);
+                    setPendingImportName('');
+                  }}
                   className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
                 >
                   {isFr ? 'Annuler' : 'Cancel'}
@@ -310,6 +360,10 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                     ? isFr
                       ? 'Confirmer'
                       : 'Confirm'
+                    : confirmAction === 'import'
+                    ? isFr
+                      ? 'Importer et restaurer'
+                      : 'Import and Restore'
                     : isFr
                     ? 'Confirmer la mise à jour'
                     : 'Confirm Update'}
@@ -484,6 +538,56 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{isFr ? 'Supprimer fichier' : 'Delete File'}</span>
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Local JSON Backup Safety Net */}
+          {(onExportJson || onImportJson) && (
+            <div className="pt-2 border-t border-slate-800 space-y-2">
+              <div className="text-[11px] font-medium text-slate-400">
+                {isFr ? 'Sauvegarde locale de secours (.json)' : 'Local backup safety net (.json)'}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={handleFileSelected}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                {onExportJson && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalError(null);
+                      onExportJson();
+                      setLocalSuccess(
+                        isFr ? 'Sauvegarde JSON téléchargée.' : 'JSON backup downloaded.'
+                      );
+                    }}
+                    disabled={isBusy}
+                    className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{isFr ? 'Exporter .json' : 'Export .json'}</span>
+                  </button>
+                )}
+                {onImportJson && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalError(null);
+                      setLocalSuccess(null);
+                      fileInputRef.current?.click();
+                    }}
+                    disabled={isBusy}
+                    className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-40 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{isFr ? 'Importer .json' : 'Import .json'}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

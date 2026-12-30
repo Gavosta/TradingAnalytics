@@ -2,14 +2,14 @@ import express from "express";
 import http from "http";
 import path from "path";
 import fs from "fs";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || "0.0.0.0";
 
 app.use(express.json({ limit: "2mb" }));
 
@@ -394,6 +394,8 @@ const SERVER_YAHOO_SYMBOL_MAP: Record<string, string> = {
   // Indices
   USDX: "DX-Y.NYB",
   DXY: "DX-Y.NYB",
+  DX: "DX-Y.NYB",
+  "DX1!": "DX-Y.NYB",
   NAS100: "NQ=F",
   US30: "YM=F",
   US500: "ES=F",
@@ -415,22 +417,61 @@ const SERVER_YAHOO_SYMBOL_MAP: Record<string, string> = {
   KOSPI: "^KS11",
   NIFTY50: "^NSEI",
 
-  // Commodities
+  // Commodities (FR/EN + broker/ISO aliases)
   "XAU/USD": "GC=F",
+  XAUUSD: "GC=F",
+  XAU: "GC=F",
+  GOLD: "GC=F",
   "XAG/USD": "SI=F",
+  XAGUSD: "SI=F",
+  XAG: "SI=F",
+  SILVER: "SI=F",
+  ARGENT: "SI=F",
   "WTI/USD": "CL=F",
+  WTIUSD: "CL=F",
+  WTI: "CL=F",
+  USOIL: "CL=F",
+  OIL: "CL=F",
+  CRUDE: "CL=F",
+  PETROLE: "CL=F",
   "BRENT/USD": "BZ=F",
+  BRENTUSD: "BZ=F",
+  BRENT: "BZ=F",
+  UKOIL: "BZ=F",
   COPPER: "HG=F",
+  CUIVRE: "HG=F",
+  "XCU/USD": "HG=F",
+  XCUUSD: "HG=F",
+  XCU: "HG=F",
   PLATINUM: "PL=F",
+  PLATINE: "PL=F",
+  "XPT/USD": "PL=F",
+  XPTUSD: "PL=F",
+  XPT: "PL=F",
   PALLADIUM: "PA=F",
+  "XPD/USD": "PA=F",
+  XPDUSD: "PA=F",
+  XPD: "PA=F",
   NATURAL_GAS: "NG=F",
+  NATGAS: "NG=F",
+  NGAS: "NG=F",
+  GAZ: "NG=F",
+  GAZ_NATUREL: "NG=F",
   ALUMINUM: "ALI=F",
+  ALUMINIUM: "ALI=F",
   WHEAT: "ZW=F",
+  BLE: "ZW=F",
   CORN: "ZC=F",
+  MAIS: "ZC=F",
   SOYBEANS: "ZS=F",
+  SOYBEAN: "ZS=F",
+  SOJA: "ZS=F",
   SUGAR: "SB=F",
+  SUCRE: "SB=F",
   COCOA: "CC=F",
+  CACAO: "CC=F",
   COFFEE: "KC=F",
+  CAFE: "KC=F",
   URANIUM: "URA",
 
   // Stocks aliases
@@ -528,7 +569,7 @@ app.get("/api/public-candles", async (req, res) => {
 
   const yahooSym = resolveYahooSymbol(symbol);
   const tfConf = SERVER_YAHOO_TF_MAP[timeframe] || { interval: "15m", range: "5d", secondsPerBar: 900, maxLookbackSec: 25 * 86400 };
-  const symbolsToTry = symbol === "USDX" || symbol === "DXY" ? [yahooSym, "DX=F", "^NYICDX"] : [yahooSym];
+  const symbolsToTry = yahooSym === "DX-Y.NYB" ? [yahooSym, "DX=F", "^NYICDX"] : [yahooSym];
 
   let queryParams = `interval=${tfConf.interval}&range=${tfConf.range}`;
   if (beforeSec && Number.isFinite(beforeSec) && beforeSec > 0) {
@@ -583,7 +624,7 @@ app.get("/api/public-quotes", async (req, res) => {
     await Promise.all(
       batch.map(async (sym) => {
         const yahooSym = resolveYahooSymbol(sym);
-        const symbolsToTry = sym === "USDX" || sym === "DXY" ? [yahooSym, "DX=F"] : [yahooSym];
+        const symbolsToTry = yahooSym === "DX-Y.NYB" ? [yahooSym, "DX=F"] : [yahooSym];
         for (const ySym of symbolsToTry) {
           const result = await fetchYahooChartRaw(ySym, "interval=1d&range=5d");
           if (!result) continue;
@@ -798,9 +839,22 @@ function detectNewsTickers(text: string): string[] {
     ["GOOGL", ["google", "alphabet", "googl"]],
     ["META", ["meta", "facebook"]],
     ["EUR/USD", ["eur/usd", "euro", "bce", "ecb"]],
-    ["USDX", ["dollar", "fed", "fomc", "powell", "dxy"]],
-    ["GOLD", ["gold", "or ", "xau"]],
-    ["OIL", ["oil", "pétrole", "crude", "wti", "brent", "opec", "opep"]],
+    ["USDX", ["dollar", "dollar index", "fed", "fomc", "powell", "dxy", "usdx"]],
+    ["GOLD", ["gold", "or ", "xau", "xauusd"]],
+    ["SILVER", ["silver", "argent", "xag", "xagusd"]],
+    ["COPPER", ["copper", "cuivre", "xcu", "xcuusd"]],
+    ["PLATINUM", ["platinum", "platine", "xpt", "xptusd"]],
+    ["PALLADIUM", ["palladium", "xpd", "xpdusd"]],
+    ["NATURAL_GAS", ["natural gas", "gaz naturel", "natgas", "ngas", "lng", "gnl"]],
+    ["ALUMINUM", ["aluminum", "aluminium"]],
+    ["OIL", ["oil", "pétrole", "petrole", "crude", "wti", "usoil", "ukoil", "brent", "opec", "opep"]],
+    ["WHEAT", ["wheat", "blé"]],
+    ["CORN", ["corn", "maïs"]],
+    ["SOYBEANS", ["soybean", "soybeans", "soja"]],
+    ["COCOA", ["cocoa", "cacao"]],
+    ["COFFEE", ["coffee", "café"]],
+    ["SUGAR", ["sugar", "sucre"]],
+    ["URANIUM", ["uranium"]],
   ];
   const matched = checks.filter(([, words]) => words.some((w) => lower.includes(w))).map(([t]) => t);
   return matched.length > 0 ? matched : ["MARKET"];
@@ -1386,6 +1440,7 @@ async function startServer() {
     process.env.DISABLE_HMR === "true" || Boolean(process.env.CONTROL_PLANE_PORT);
 
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -1441,15 +1496,17 @@ async function startServer() {
 
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
+    const distPath = process.env.DIST_PATH
+      ? path.resolve(process.env.DIST_PATH)
+      : path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`Serveur de trading démarré sur http://localhost:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Serveur de trading démarré sur http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
   });
 }
 

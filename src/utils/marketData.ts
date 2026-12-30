@@ -1016,15 +1016,15 @@ export const INITIAL_ASSETS: Asset[] = [
   // EXTRA FOREX CURRENCIES & CROSS PAIRS
   {
     symbol: 'DXY',
-    name: 'US Dollar Index (Indice du Dollar)',
-    category: 'forex',
-    price: 104.25,
-    change24h: 0.18,
-    change24hAmount: 0.19,
-    high24h: 104.60,
-    low24h: 103.95,
+    name: 'US Dollar Index (USDX / DXY)',
+    category: 'indices',
+    price: 104.350,
+    change24h: -0.24,
+    change24hAmount: -0.250,
+    high24h: 104.850,
+    low24h: 103.920,
     volume24h: '$140B',
-    decimals: 2,
+    decimals: 3,
   },
   {
     symbol: 'GBP/AUD',

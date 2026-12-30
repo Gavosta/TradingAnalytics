@@ -104,6 +104,7 @@ import {
 import { AppUpdateModal } from './components/AppUpdateModal';
 import {
   checkForGitHubUpdate,
+  isElectronWindows,
   isNativeAndroid,
   UpdateCheckResult,
 } from './services/appUpdaterService';
@@ -213,9 +214,9 @@ export default function App() {
     }
   }, []);
 
-  // Auto-check GitHub Releases silently on Android startup (throttled every 15 min)
+  // Auto-check GitHub Releases silently on Android and Windows Desktop startup (throttled every 15 min)
   useEffect(() => {
-    if (!isNativeAndroid()) return;
+    if (!isNativeAndroid() && !isElectronWindows()) return;
     const timer = setTimeout(() => {
       handleCheckForAppUpdate(true);
     }, 2500);
@@ -1091,6 +1092,54 @@ export default function App() {
     }
   }, [currentUser?.uid, driveFileInfo?.fileId, applyCloudDataToState, handleDriveAuthExpired]);
 
+  const handleExportLocalJson = useCallback(() => {
+    const payloadData = buildSyncPayload();
+    const backedUpAt = new Date().toISOString();
+    const exportObj = {
+      version: 2,
+      app: 'TradingAnalytics',
+      backedUpAt,
+      userEmail: currentUser?.email || null,
+      counts: computeBackupCounts(payloadData),
+      data: payloadData,
+    };
+    const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tradinganalytics-backup-${backedUpAt.slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [buildSyncPayload, currentUser?.email]);
+
+  const handleImportLocalJson = useCallback(
+    async (importedData: UserSavedData) => {
+      if (driveAutoSaveTimerRef.current) {
+        clearTimeout(driveAutoSaveTimerRef.current);
+        driveAutoSaveTimerRef.current = null;
+      }
+      setDriveError(null);
+      driveHasRealDataRef.current = hasMeaningfulWorkspaceData(importedData, DEFAULT_SHORTCUT_SYMBOLS);
+      applyCloudDataToState(importedData, false);
+      const now = new Date();
+      if (currentUser?.uid) {
+        void saveLocalWorkspaceSnapshot({
+          uid: currentUser.uid,
+          data: importedData,
+          savedAt: now.toISOString(),
+          driveFileId: driveFileInfo?.fileId,
+          driveModifiedTime: now.toISOString(),
+        });
+      }
+      if (driveConnected) {
+        await savePayloadToDrive(importedData, undefined, { allowEmptyOverwrite: true });
+      }
+    },
+    [applyCloudDataToState, currentUser?.uid, driveFileInfo?.fileId, driveConnected, savePayloadToDrive]
+  );
+
   const handleDeleteDriveBackup = useCallback(async () => {
     if (!driveFileInfo?.fileId) return;
     setDriveError(null);
@@ -1433,14 +1482,15 @@ export default function App() {
     });
   }, []);
 
-  // Periodic live ticker refresh on app open and continuous polling
+  // Periodic live ticker refresh on app open (pauses network polling when tab is hidden)
   useEffect(() => {
     refreshAllMarketQuotes(true);
     loadLiveMacroSummary(false);
     loadLiveGeoNews(false);
     loadLiveFearGreed(false);
 
-    const fastBinanceInterval = setInterval(async () => {
+    const runBinanceTick = async () => {
+      if (document.hidden) return;
       const tickerMap = await fetchBinance24hTickers().catch(() => null);
       if (!tickerMap) return;
       setAssets((prevList) =>
@@ -1461,23 +1511,46 @@ export default function App() {
           return asset;
         })
       );
-    }, 5000);
+    };
+
+    const fastBinanceInterval = setInterval(runBinanceTick, 5000);
 
     const publicQuotesInterval = setInterval(() => {
-      refreshAllMarketQuotes(false);
+      if (!document.hidden) refreshAllMarketQuotes(false);
     }, 15000);
 
     const macroInterval = setInterval(() => {
-      loadLiveMacroSummary(false);
+      if (!document.hidden) loadLiveMacroSummary(false);
     }, 300000);
 
     const geoNewsInterval = setInterval(() => {
-      loadLiveGeoNews(false);
+      if (!document.hidden) loadLiveGeoNews(false);
     }, 60000);
 
     const fearGreedInterval = setInterval(() => {
-      loadLiveFearGreed(false);
+      if (!document.hidden) loadLiveFearGreed(false);
     }, 600000);
+
+    let lastVisibleRefreshAt = Date.now();
+    const handleVisibilityRefresh = () => {
+      if (document.hidden) return;
+      const elapsed = Date.now() - lastVisibleRefreshAt;
+      if (elapsed >= 15000) {
+        lastVisibleRefreshAt = Date.now();
+        void runBinanceTick();
+        refreshAllMarketQuotes(false);
+      }
+      if (elapsed >= 60000) {
+        loadLiveGeoNews(false);
+      }
+      if (elapsed >= 300000) {
+        loadLiveMacroSummary(false);
+      }
+      if (elapsed >= 600000) {
+        loadLiveFearGreed(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityRefresh);
 
     return () => {
       clearInterval(fastBinanceInterval);
@@ -1485,6 +1558,7 @@ export default function App() {
       clearInterval(macroInterval);
       clearInterval(geoNewsInterval);
       clearInterval(fearGreedInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityRefresh);
     };
   }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews, loadLiveFearGreed]);
 
@@ -2116,6 +2190,8 @@ export default function App() {
         onRestoreNow={handleRestoreFromDrive}
         onDeleteBackup={handleDeleteDriveBackup}
         onSignOut={handleSignOutDrive}
+        onExportJson={handleExportLocalJson}
+        onImportJson={handleImportLocalJson}
       />
       <NotificationsModal
         isOpen={isNotifModalOpen}

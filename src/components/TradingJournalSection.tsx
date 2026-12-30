@@ -766,8 +766,8 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
 
       <div className="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800">
         {/* View Mode Toolbar */}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2 w-full md:w-auto">
             {/* View Mode Switch (List vs Calendar vs Statistics Summary) */}
             <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 w-full sm:w-auto justify-between sm:justify-start">
               <button
@@ -1772,44 +1772,25 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
                   : `No trades found matching "${searchQuery || selectedStrategyFilter}"`)
               : (language === 'fr' ? 'Aucun trade ne correspond à cette sélection' : 'No trades match this selection')}
           </h3>
-          <p className="text-xs text-slate-400 max-w-md mx-auto">
-            {searchQuery || selectedStrategyFilter !== 'ALL'
-              ? (language === 'fr'
+          {(searchQuery || selectedStrategyFilter !== 'ALL') && (
+            <>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                {language === 'fr'
                   ? 'Vérifiez le symbole boursier (ex: EURUSD, NVDA) ou le nom de la stratégie, ou réinitialisez la recherche.'
-                  : 'Check the asset symbol (e.g. EURUSD, NVDA) or the strategy name, or clear your search.')
-              : (language === 'fr'
-                  ? 'Ajustez les filtres de période ou le champ de recherche pour voir vos opérations, ou ajoutez un nouveau trade.'
-                  : 'Adjust the period filters or search box to view trades, or record a new trade.')}
-          </p>
-          {searchQuery || selectedStrategyFilter !== 'ALL' ? (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedStrategyFilter('ALL');
-                setSearchTarget('ALL');
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-bold hover:bg-cyan-500/30 transition-all"
-            >
-              <X className="w-4 h-4" />
-              <span>{language === 'fr' ? 'Effacer la recherche' : 'Clear search'}</span>
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center justify-center gap-2">
+                  : 'Check the asset symbol (e.g. EURUSD, NVDA) or the strategy name, or clear your search.'}
+              </p>
               <button
-                onClick={handleOpenAdd}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-bold hover:bg-cyan-500/30 transition-all"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedStrategyFilter('ALL');
+                  setSearchTarget('ALL');
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-bold hover:bg-cyan-500/30 transition-all"
               >
-                <Plus className="w-4 h-4" />
-                <span>Ajouter votre Premier Trade</span>
+                <X className="w-4 h-4" />
+                <span>{language === 'fr' ? 'Effacer la recherche' : 'Clear search'}</span>
               </button>
-              <button
-                onClick={() => setIsImportModalOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold hover:bg-emerald-500/30 transition-all"
-              >
-                <Upload className="w-4 h-4" />
-                <span>{language === 'fr' ? 'Importer un fichier CSV' : 'Import CSV File'}</span>
-              </button>
-            </div>
+            </>
           )}
         </div>
       ) : (

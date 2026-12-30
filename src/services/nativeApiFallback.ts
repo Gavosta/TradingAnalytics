@@ -101,7 +101,7 @@ export async function fetchNativePublicQuotes(
     await Promise.all(
       batch.map(async (sym) => {
         const yahooSym = resolveYahooSymbol(sym);
-        const symbolsToTry = sym === 'USDX' || sym === 'DXY' ? [yahooSym, 'DX=F'] : [yahooSym];
+        const symbolsToTry = yahooSym === 'DX-Y.NYB' ? [yahooSym, 'DX=F'] : [yahooSym];
         for (const ySym of symbolsToTry) {
           const result = await nativeFetchYahooChartRaw(ySym, 'interval=1d&range=5d');
           if (!result) continue;

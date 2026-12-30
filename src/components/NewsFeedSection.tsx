@@ -585,18 +585,25 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   useEffect(() => {
     loadNews(true, newsList.length > 0);
     const timer = setInterval(() => {
-      loadNews(false, true);
-    }, 20000);
+      if (!document.hidden) loadNews(false, true);
+    }, 30000);
     const tickTimer = setInterval(() => {
-      setNowTick(Date.now());
+      if (!document.hidden) setNowTick(Date.now());
     }, 30000);
 
     const handleForceRefresh = () => {
       loadNews(true, newsList.length > 0);
     };
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        setNowTick(Date.now());
+        loadNews(false, true);
+      }
+    };
     window.addEventListener('api_keys_updated', handleForceRefresh);
     window.addEventListener('account_connected_refresh', handleForceRefresh);
     window.addEventListener('app_force_refresh', handleForceRefresh);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       clearInterval(timer);
@@ -604,6 +611,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       window.removeEventListener('api_keys_updated', handleForceRefresh);
       window.removeEventListener('account_connected_refresh', handleForceRefresh);
       window.removeEventListener('app_force_refresh', handleForceRefresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [selectedTickers, activeSource, feedLangScope, language]);
 
@@ -856,7 +864,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {selectedTickers.map((sym) => {
-              const matched = ALL_MARKET_INSTRUMENTS.find((i) => i.symbol === sym);
               const isFiltered = searchQuery.toUpperCase() === sym.toUpperCase();
               return (
                 <div
@@ -885,9 +892,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                   >
                     <Tag className="w-3 h-3 text-emerald-400" />
                     <span>{sym}</span>
-                    {matched && (
-                      <span className="text-[10px] text-slate-400 font-normal">({matched.category})</span>
-                    )}
                   </button>
                   <button
                     onClick={() => removeTicker(sym)}
@@ -905,11 +909,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         {/* Category Quick Filter Chips with Live Article Counts */}
         <div className="pt-2.5 border-t border-slate-850 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400 font-semibold flex items-center gap-1">
-              <Layers className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{language === 'fr' ? "Filtrer par Catégorie :" : "Filter by Category:"}</span>
-            </span>
-
             {['TOUT', 'Indices', 'Actions', 'Crypto', 'Forex & Matières Premières'].map((cat) => {
               const displayCat =
                 cat === 'TOUT'

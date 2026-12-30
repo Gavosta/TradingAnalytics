@@ -5,6 +5,52 @@ const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/r
 const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
 const LAST_CHECK_STORAGE_KEY = 'trading_app_last_update_check_v1';
 
+interface ElectronAppInfo {
+  isElectron: boolean;
+  platform: string;
+  version: string;
+  isPackaged: boolean;
+  port?: number;
+}
+
+interface ElectronUpdaterCheckResponse {
+  ok: boolean;
+  supported: boolean;
+  currentVersion: string;
+  latestVersion?: string | null;
+  updateAvailable: boolean;
+  downloaded?: boolean;
+  releaseDate?: string | null;
+  releaseNotes?: string | null;
+  error?: string;
+}
+
+interface ElectronProgressEvent {
+  percent: number;
+  transferred: number;
+  total: number;
+  bytesPerSecond: number;
+}
+
+interface ElectronDesktopBridge {
+  isElectron: boolean;
+  platform: string;
+  getInfo: () => Promise<ElectronAppInfo>;
+  checkForUpdates: () => Promise<ElectronUpdaterCheckResponse>;
+  downloadUpdate: () => Promise<{ status: string }>;
+  installUpdate: () => Promise<boolean>;
+  openExternal: (url: string) => Promise<boolean>;
+  onUpdateProgress: (cb: (event: ElectronProgressEvent) => void) => () => void;
+  onUpdateDownloaded: (cb: (info: { version?: string; releaseName?: string }) => void) => () => void;
+  onUpdateError: (cb: (info: { message?: string }) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    electronApp?: ElectronDesktopBridge;
+  }
+}
+
 interface AppVersionInfo {
   versionName: string;
   versionCode: number;
@@ -41,17 +87,31 @@ export interface UpdateCheckResult {
   hasUpdate: boolean;
   apkUrl: string | null;
   apkSizeBytes: number | null;
+  winExeUrl: string | null;
+  winExeSizeBytes: number | null;
+  windowsDownloaded?: boolean;
+  pwaUpdateAvailable?: boolean;
   releaseUrl: string;
   releaseTitle: string | null;
   releaseNotes: string | null;
   publishedAt: string | null;
   isNativeAndroid: boolean;
+  isElectronWindows: boolean;
+  isElectronPackaged?: boolean;
   checkedAt: Date;
   error?: string;
 }
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export function isElectronWindows(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.electronApp?.isElectron) &&
+    window.electronApp?.platform === 'win32'
+  );
 }
 
 export function getGitHubReleasesUrl(): string {
@@ -84,6 +144,18 @@ export function compareVersions(a: string, b: string): number {
 }
 
 export async function getInstalledAppVersion(): Promise<AppVersionInfo> {
+  if (isElectronWindows() && window.electronApp) {
+    try {
+      const info = await window.electronApp.getInfo();
+      return {
+        versionName: info.version || '1.0.0',
+        versionCode: 0,
+        canInstallPackages: true,
+      };
+    } catch {
+      // Fallback below
+    }
+  }
   if (isNativeAndroid()) {
     try {
       return await AppUpdaterNative.getAppVersion();
@@ -98,10 +170,67 @@ export async function getInstalledAppVersion(): Promise<AppVersionInfo> {
   };
 }
 
+export async function checkForPwaUpdate(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return false;
+  }
+  if (Capacitor.isNativePlatform() || isElectronWindows()) {
+    return false;
+  }
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) return false;
+    await registration.update();
+    if (registration.waiting) return true;
+    return await new Promise<boolean>((resolve) => {
+      const installing = registration.installing;
+      if (!installing) {
+        resolve(false);
+        return;
+      }
+      const timeout = window.setTimeout(() => resolve(Boolean(registration.waiting)), 2500);
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+          window.clearTimeout(timeout);
+          resolve(true);
+        } else if (installing.state === 'redundant' || installing.state === 'activated') {
+          window.clearTimeout(timeout);
+          resolve(false);
+        }
+      });
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function applyPwaUpdate(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return false;
+  }
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) {
+      window.location.reload();
+      return true;
+    }
+    if (registration.waiting) {
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+    await registration.update();
+    window.setTimeout(() => window.location.reload(), 250);
+    return true;
+  } catch {
+    window.location.reload();
+    return true;
+  }
+}
+
 export async function checkForGitHubUpdate(options?: {
   respectThrottle?: boolean;
 }): Promise<UpdateCheckResult | null> {
   const nativeAndroid = isNativeAndroid();
+  const electronWin = isElectronWindows();
 
   if (options?.respectThrottle) {
     try {
@@ -115,6 +244,22 @@ export async function checkForGitHubUpdate(options?: {
   }
 
   const installed = await getInstalledAppVersion();
+  let electronPackaged = false;
+  let electronUpdaterResult: ElectronUpdaterCheckResponse | null = null;
+
+  if (electronWin && window.electronApp) {
+    try {
+      const info = await window.electronApp.getInfo();
+      electronPackaged = Boolean(info.isPackaged);
+      if (electronPackaged) {
+        electronUpdaterResult = await window.electronApp.checkForUpdates();
+      }
+    } catch {
+      // Continue with GitHub REST API check
+    }
+  }
+
+  const pwaUpdateAvailable = !nativeAndroid && !electronWin ? await checkForPwaUpdate() : false;
 
   try {
     let releaseJson: any = null;
@@ -151,10 +296,14 @@ export async function checkForGitHubUpdate(options?: {
     }
 
     const latestTag = String(releaseJson?.tag_name || '').trim() || null;
-    const latestVersion = latestTag ? latestTag.replace(/^v/i, '') : null;
+    const latestVersion = latestTag
+      ? latestTag.replace(/^v/i, '')
+      : electronUpdaterResult?.latestVersion || null;
     const assets: any[] = Array.isArray(releaseJson?.assets) ? releaseJson.assets : [];
     const apkAsset =
       assets.find((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')) || null;
+    const winExeAsset =
+      assets.find((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe')) || null;
 
     const apkUrl =
       apkAsset && typeof apkAsset.browser_download_url === 'string'
@@ -162,45 +311,95 @@ export async function checkForGitHubUpdate(options?: {
         : null;
     const apkSizeBytes = apkAsset && Number.isFinite(Number(apkAsset.size)) ? Number(apkAsset.size) : null;
 
-    const hasUpdate = Boolean(
-      nativeAndroid &&
-        latestVersion &&
-        apkUrl &&
-        compareVersions(latestVersion, installed.versionName) > 0
+    const winExeUrl =
+      winExeAsset && typeof winExeAsset.browser_download_url === 'string'
+        ? winExeAsset.browser_download_url
+        : null;
+    const winExeSizeBytes =
+      winExeAsset && Number.isFinite(Number(winExeAsset.size)) ? Number(winExeAsset.size) : null;
+
+    const hasAndroidUpdate = Boolean(
+      nativeAndroid && latestVersion && apkUrl && compareVersions(latestVersion, installed.versionName) > 0
+    );
+    const hasWindowsUpdate = Boolean(
+      electronWin &&
+        (electronUpdaterResult?.updateAvailable ||
+          (latestVersion && winExeUrl && compareVersions(latestVersion, installed.versionName) > 0))
     );
 
     return {
       currentVersion: installed.versionName,
       currentBuild: installed.versionCode,
       latestVersion,
-      latestTag,
-      hasUpdate,
+      latestTag: latestTag || (latestVersion ? `v${latestVersion}` : null),
+      hasUpdate: hasAndroidUpdate || hasWindowsUpdate || pwaUpdateAvailable,
       apkUrl,
       apkSizeBytes,
+      winExeUrl,
+      winExeSizeBytes,
+      windowsDownloaded: Boolean(electronUpdaterResult?.downloaded),
+      pwaUpdateAvailable,
       releaseUrl:
         typeof releaseJson?.html_url === 'string' && releaseJson.html_url
           ? releaseJson.html_url
           : GITHUB_RELEASES_URL,
       releaseTitle: typeof releaseJson?.name === 'string' ? releaseJson.name : latestTag,
-      releaseNotes: typeof releaseJson?.body === 'string' ? releaseJson.body : null,
-      publishedAt: typeof releaseJson?.published_at === 'string' ? releaseJson.published_at : null,
+      releaseNotes:
+        typeof releaseJson?.body === 'string'
+          ? releaseJson.body
+          : electronUpdaterResult?.releaseNotes || null,
+      publishedAt:
+        typeof releaseJson?.published_at === 'string'
+          ? releaseJson.published_at
+          : electronUpdaterResult?.releaseDate || null,
       isNativeAndroid: nativeAndroid,
+      isElectronWindows: electronWin,
+      isElectronPackaged: electronPackaged,
       checkedAt: new Date(),
     };
   } catch (err: any) {
+    if (electronUpdaterResult?.ok && electronUpdaterResult.latestVersion) {
+      return {
+        currentVersion: installed.versionName,
+        currentBuild: installed.versionCode,
+        latestVersion: electronUpdaterResult.latestVersion,
+        latestTag: `v${electronUpdaterResult.latestVersion}`,
+        hasUpdate: Boolean(electronUpdaterResult.updateAvailable),
+        apkUrl: null,
+        apkSizeBytes: null,
+        winExeUrl: null,
+        winExeSizeBytes: null,
+        windowsDownloaded: Boolean(electronUpdaterResult.downloaded),
+        pwaUpdateAvailable: false,
+        releaseUrl: GITHUB_RELEASES_URL,
+        releaseTitle: `v${electronUpdaterResult.latestVersion}`,
+        releaseNotes: electronUpdaterResult.releaseNotes || null,
+        publishedAt: electronUpdaterResult.releaseDate || null,
+        isNativeAndroid: false,
+        isElectronWindows: true,
+        isElectronPackaged: electronPackaged,
+        checkedAt: new Date(),
+      };
+    }
+
     return {
       currentVersion: installed.versionName,
       currentBuild: installed.versionCode,
       latestVersion: null,
       latestTag: null,
-      hasUpdate: false,
+      hasUpdate: pwaUpdateAvailable,
       apkUrl: null,
       apkSizeBytes: null,
+      winExeUrl: null,
+      winExeSizeBytes: null,
+      pwaUpdateAvailable,
       releaseUrl: GITHUB_RELEASES_URL,
       releaseTitle: null,
       releaseNotes: null,
       publishedAt: null,
       isNativeAndroid: nativeAndroid,
+      isElectronWindows: electronWin,
+      isElectronPackaged: electronPackaged,
       checkedAt: new Date(),
       error: err?.message || 'Erreur lors de la vérification GitHub.',
     };
@@ -228,6 +427,38 @@ export async function downloadAndInstallAndroidApk(
       await listener.remove().catch(() => {});
     }
   }
+}
+
+export async function downloadWindowsUpdate(
+  onProgress?: (event: DownloadProgressEvent) => void
+): Promise<'downloaded'> {
+  if (!isElectronWindows() || !window.electronApp) {
+    throw new Error("La mise à jour automatique est réservée à l'application Windows installée.");
+  }
+
+  const unsubProgress = window.electronApp.onUpdateProgress((evt) => {
+    if (onProgress) {
+      onProgress({
+        percent: evt.percent,
+        downloadedBytes: evt.transferred,
+        totalBytes: evt.total,
+      });
+    }
+  });
+
+  try {
+    await window.electronApp.downloadUpdate();
+    return 'downloaded';
+  } finally {
+    unsubProgress();
+  }
+}
+
+export async function installDownloadedWindowsUpdate(): Promise<boolean> {
+  if (!isElectronWindows() || !window.electronApp) {
+    return false;
+  }
+  return window.electronApp.installUpdate();
 }
 
 export async function openInstallPermissionSettings(): Promise<void> {

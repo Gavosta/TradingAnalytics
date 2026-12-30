@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from 'react';
 import {
   Asset,
   Candle,
@@ -9,18 +9,16 @@ import {
   TradeScenario,
   StockPortfolioItem,
   NewsItem,
+  FearGreedLiveData,
+  PriceAlert,
 } from './types';
 import { INITIAL_ASSETS } from './utils/marketData';
 import { evaluateMarketDecision } from './utils/technicalIndicators';
 import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
-import { TradingJournalSection } from './components/TradingJournalSection';
-import { StockPortfolioSection } from './components/StockPortfolioSection';
-import { EconomicDataSection, MacroEvent } from './components/EconomicDataSection';
-import { NewsFeedSection } from './components/NewsFeedSection';
+import type { MacroEvent } from './components/EconomicDataSection';
 import { DailyWealthMindsetModal, getTodayDateKey } from './components/DailyWealthMindsetCard';
 import { MacroBasicsForDummiesCard } from './components/MacroBasicsForDummiesCard';
-import { TaxOptimizationSection } from './components/TaxOptimizationSection';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
 import { NotificationsModal } from './components/NotificationsModal';
 import {
@@ -33,11 +31,46 @@ import {
   requestExactAlarmPermission,
   requestNotificationPermission,
   saveNotificationPrefs,
+  sendPriceAlertNotification,
   sendTestNotification,
   syncBackgroundNewsConfig,
   syncMacroNotifications,
 } from './services/notificationsService';
-import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
+import { TrendingUp, TrendingDown, Activity, Globe, Zap, BellRing, X } from 'lucide-react';
+
+// Code-split heavy tabs and optional tool modals so the initial mobile bundle stays lean
+const TradingJournalSection = lazy(() =>
+  import('./components/TradingJournalSection').then((m) => ({ default: m.TradingJournalSection }))
+);
+const StockPortfolioSection = lazy(() =>
+  import('./components/StockPortfolioSection').then((m) => ({ default: m.StockPortfolioSection }))
+);
+const EconomicDataSection = lazy(() =>
+  import('./components/EconomicDataSection').then((m) => ({ default: m.EconomicDataSection }))
+);
+const NewsFeedSection = lazy(() =>
+  import('./components/NewsFeedSection').then((m) => ({ default: m.NewsFeedSection }))
+);
+const TaxOptimizationSection = lazy(() =>
+  import('./components/TaxOptimizationSection').then((m) => ({ default: m.TaxOptimizationSection }))
+);
+const LotSizeCalculatorModal = lazy(() =>
+  import('./components/LotSizeCalculatorModal').then((m) => ({ default: m.LotSizeCalculatorModal }))
+);
+const AiCopilotModal = lazy(() =>
+  import('./components/AiCopilotModal').then((m) => ({ default: m.AiCopilotModal }))
+);
+const PriceAlertsModal = lazy(() =>
+  import('./components/PriceAlertsModal').then((m) => ({ default: m.PriceAlertsModal }))
+);
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="flex items-center justify-center py-16">
+    <div className="w-7 h-7 rounded-full border-2 border-cyan-500/25 border-t-cyan-400 animate-spin" />
+  </div>
+);
+
+const PRICE_ALERTS_STORAGE_KEY = 'trading_app_price_alerts_v1';
 import { fetchUnifiedCandles, fetchPublicQuotes, FeedSourceType } from './services/unifiedMarketData';
 import {
   fetchBinance24hTickers,
@@ -137,6 +170,26 @@ export default function App() {
   const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [isMindsetModalOpen, setIsMindsetModalOpen] = useState<boolean>(false);
+  const [isLotCalcOpen, setIsLotCalcOpen] = useState<boolean>(false);
+  const [lotCalcPreset, setLotCalcPreset] = useState<{
+    entry?: number;
+    sl?: number;
+    tp?: number;
+    direction?: 'BUY' | 'SELL';
+  }>({});
+  const [isAiCopilotOpen, setIsAiCopilotOpen] = useState<boolean>(false);
+  const [isPriceAlertsOpen, setIsPriceAlertsOpen] = useState<boolean>(false);
+  const [liveFearGreed, setLiveFearGreed] = useState<FearGreedLiveData | null>(null);
+  const [priceAlerts, setPriceAlerts] = useState<PriceAlert[]>(() => {
+    try {
+      const raw = localStorage.getItem(PRICE_ALERTS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [alertToast, setAlertToast] = useState<string | null>(null);
   const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayDateKey());
   const [seenMindsetDate, setSeenMindsetDate] = useState<string>(() => {
     try {
@@ -1229,6 +1282,136 @@ export default function App() {
     }
   }, []);
 
+  // Fetch live Fear & Greed Index (Alternative.me via backend proxy or direct on native mobile)
+  const loadLiveFearGreed = useCallback(async (forceRefresh = false) => {
+    try {
+      if (shouldUseNativeDirectFeeds()) {
+        const res = await fetch('https://api.alternative.me/fng/?limit=1');
+        if (!res.ok) return;
+        const json = await res.json();
+        const entry = json?.data?.[0];
+        const value = Number(entry?.value);
+        if (Number.isFinite(value) && value >= 0 && value <= 100) {
+          setLiveFearGreed({
+            value: Math.round(value),
+            classification: String(entry?.value_classification || 'Neutral'),
+            updatedAt: entry?.timestamp ? new Date(Number(entry.timestamp) * 1000).toISOString() : undefined,
+            source: 'Alternative.me',
+          });
+        }
+        return;
+      }
+      const res = await fetch(getApiUrl(`/api/fear-greed${forceRefresh ? '?refresh=1' : ''}`), {
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Number.isFinite(Number(data?.value))) {
+        setLiveFearGreed({
+          value: Math.round(Number(data.value)),
+          classification: String(data.classification || 'Neutral'),
+          updatedAt: data.updatedAt,
+          source: String(data.source || 'Alternative.me'),
+        });
+      }
+    } catch {
+      // keep fallback estimated sentiment
+    }
+  }, []);
+
+  // Persist target price alerts locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(PRICE_ALERTS_STORAGE_KEY, JSON.stringify(priceAlerts));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [priceAlerts]);
+
+  // Evaluate active price alerts whenever live asset quotes update
+  useEffect(() => {
+    if (priceAlerts.length === 0 || assets.length === 0) return;
+    const priceBySymbol = new Map<string, number>();
+    assets.forEach((a) => {
+      if (a.price > 0) priceBySymbol.set(a.symbol, a.price);
+    });
+
+    const newlyTriggered: Array<{ alert: PriceAlert; currentPrice: number }> = [];
+    for (const alert of priceAlerts) {
+      if (alert.triggered) continue;
+      const current = priceBySymbol.get(alert.symbol);
+      if (!current || current <= 0) continue;
+      const hit =
+        (alert.condition === 'above' && current >= alert.targetPrice) ||
+        (alert.condition === 'below' && current <= alert.targetPrice);
+      if (hit) {
+        newlyTriggered.push({ alert, currentPrice: current });
+      }
+    }
+
+    if (newlyTriggered.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const hitIds = new Map(newlyTriggered.map((t) => [t.alert.id, t.currentPrice]));
+    setPriceAlerts((prev) =>
+      prev.map((a) =>
+        hitIds.has(a.id)
+          ? { ...a, triggered: true, triggeredAt: nowIso, triggeredPrice: hitIds.get(a.id) }
+          : a
+      )
+    );
+
+    const first = newlyTriggered[0];
+    const dirSymbol = first.alert.condition === 'above' ? '≥' : '≤';
+    const toastMsg =
+      language === 'en'
+        ? `Target hit: ${first.alert.symbol} ${dirSymbol} ${first.alert.targetPrice} (now ${first.currentPrice})`
+        : `Seuil atteint : ${first.alert.symbol} ${dirSymbol} ${first.alert.targetPrice} (actuel ${first.currentPrice})`;
+    setAlertToast(toastMsg);
+
+    newlyTriggered.forEach(({ alert, currentPrice }) => {
+      sendPriceAlertNotification(
+        alert.symbol,
+        alert.condition,
+        alert.targetPrice,
+        currentPrice,
+        language === 'en' ? 'en' : 'fr'
+      );
+    });
+  }, [assets, priceAlerts, language]);
+
+  useEffect(() => {
+    if (!alertToast) return;
+    const t = setTimeout(() => setAlertToast(null), 6500);
+    return () => clearTimeout(t);
+  }, [alertToast]);
+
+  const handleAddPriceAlert = useCallback((input: Omit<PriceAlert, 'id' | 'createdAt' | 'triggered'>) => {
+    const newAlert: PriceAlert = {
+      ...input,
+      id: `pa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+      triggered: false,
+    };
+    setPriceAlerts((prev) => [newAlert, ...prev]);
+  }, []);
+
+  const handleDeletePriceAlert = useCallback((id: string) => {
+    setPriceAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleResetPriceAlert = useCallback((id: string) => {
+    setPriceAlerts((prev) =>
+      prev.map((a) =>
+        a.id === id ? { ...a, triggered: false, triggeredAt: undefined, triggeredPrice: undefined } : a
+      )
+    );
+  }, []);
+
+  const handleClearTriggeredAlerts = useCallback(() => {
+    setPriceAlerts((prev) => prev.filter((a) => !a.triggered));
+  }, []);
+
   // Refresh ALL live market quotes (Crypto via Binance + Indices/Forex/Stocks/Commodities via Public Yahoo Quotes)
   const refreshAllMarketQuotes = useCallback(async (forceRefresh = false) => {
     const currentList = assetsRef.current;
@@ -1312,6 +1495,7 @@ export default function App() {
     refreshAllMarketQuotes(true);
     loadLiveMacroSummary(false);
     loadLiveGeoNews(false);
+    loadLiveFearGreed(false);
 
     const fastBinanceInterval = setInterval(async () => {
       const tickerMap = await fetchBinance24hTickers().catch(() => null);
@@ -1348,13 +1532,18 @@ export default function App() {
       loadLiveGeoNews(false);
     }, 60000);
 
+    const fearGreedInterval = setInterval(() => {
+      loadLiveFearGreed(false);
+    }, 600000);
+
     return () => {
       clearInterval(fastBinanceInterval);
       clearInterval(publicQuotesInterval);
       clearInterval(macroInterval);
       clearInterval(geoNewsInterval);
+      clearInterval(fearGreedInterval);
     };
-  }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews]);
+  }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews, loadLiveFearGreed]);
 
   // Sync scheduled Android notifications whenever macro events, selected impacts/currencies, or prefs change
   useEffect(() => {
@@ -1447,6 +1636,7 @@ export default function App() {
         refreshAllMarketQuotes(true),
         loadLiveMacroSummary(true),
         loadLiveGeoNews(true),
+        loadLiveFearGreed(true),
         shouldUseNativeDirectFeeds()
           ? fetchNativeEconomicCalendar(true)
           : fetch(getApiUrl('/api/economic-calendar?refresh=1'), { cache: 'no-store' }),
@@ -1455,7 +1645,7 @@ export default function App() {
     } finally {
       setTimeout(() => setIsRefreshingAll(false), 450);
     }
-  }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews, currentUser?.uid, handleManualUserSync]);
+  }, [refreshAllMarketQuotes, loadLiveMacroSummary, loadLiveGeoNews, loadLiveFearGreed, currentUser?.uid, handleManualUserSync]);
 
   // Automatically refresh Markets, News & Macro once right when the app opens (authenticated)
   useEffect(() => {
@@ -1660,14 +1850,17 @@ export default function App() {
     }
   };
 
-  // Evaluate Decision Engine with live assets, live macro calendar & live geopolitical news
+  // Evaluate Decision Engine with live assets, live macro calendar, live geopolitical news & live Fear & Greed
   const decisionScore = evaluateMarketDecision(
     candles,
     activeAsset,
     assets,
     liveMacroEvents,
-    liveNewsItems
+    liveNewsItems,
+    liveFearGreed,
+    language === 'en' ? 'en' : 'fr'
   );
+  const activeAlertsCount = priceAlerts.filter((a) => !a.triggered).length;
 
   const handleAddCustomAsset = (newAsset: Asset) => {
     let updatedAssets = assets;
@@ -1805,6 +1998,13 @@ export default function App() {
               onRefresh={() => {
                 handleRefreshAll();
               }}
+              onOpenLotCalc={(preset) => {
+                setLotCalcPreset(preset || {});
+                setIsLotCalcOpen(true);
+              }}
+              onOpenAiCopilot={() => setIsAiCopilotOpen(true)}
+              onOpenPriceAlerts={() => setIsPriceAlertsOpen(true)}
+              activeAlertsCount={activeAlertsCount}
             />
 
             {/* Les Bases pour les Nuls (CPI = Inflation, Taux, USD, XAU, S&P 500) */}
@@ -1812,81 +2012,83 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'macro' && (
-          <EconomicDataSection
-            activeAsset={activeAsset}
-            viewMode={macroViewMode}
-            onChangeViewMode={setMacroViewMode}
-            selectedImpacts={macroImpacts}
-            onChangeSelectedImpacts={setMacroImpacts}
-            selectedCurrencies={macroCurrencies}
-            onChangeSelectedCurrencies={setMacroCurrencies}
-            selectedMonthValue={macroSelectedMonth}
-            onChangeSelectedMonthValue={setMacroSelectedMonth}
-          />
-        )}
+        <Suspense fallback={<TabLoadingFallback />}>
+          {activeTab === 'macro' && (
+            <EconomicDataSection
+              activeAsset={activeAsset}
+              viewMode={macroViewMode}
+              onChangeViewMode={setMacroViewMode}
+              selectedImpacts={macroImpacts}
+              onChangeSelectedImpacts={setMacroImpacts}
+              selectedCurrencies={macroCurrencies}
+              onChangeSelectedCurrencies={setMacroCurrencies}
+              selectedMonthValue={macroSelectedMonth}
+              onChangeSelectedMonthValue={setMacroSelectedMonth}
+            />
+          )}
 
-        {activeTab === 'news' && (
-          <NewsFeedSection
-            selectedTickers={newsTickers}
-            onUpdateSelectedTickers={setNewsTickers}
-            newsSource={newsSource}
-            onUpdateNewsSource={setNewsSource}
-          />
-        )}
+          {activeTab === 'news' && (
+            <NewsFeedSection
+              selectedTickers={newsTickers}
+              onUpdateSelectedTickers={setNewsTickers}
+              newsSource={newsSource}
+              onUpdateNewsSource={setNewsSource}
+            />
+          )}
 
-        {activeTab === 'journal' && (
-          <TradingJournalSection
-            entries={journalEntries}
-            onAddEntry={handleAddJournalEntry}
-            onImportEntries={handleImportJournalEntries}
-            onUpdateEntry={handleUpdateJournalEntry}
-            onDeleteEntry={handleDeleteJournalEntry}
-            activeSymbol={activeAsset?.symbol}
-            viewMode={journalViewMode}
-            onChangeViewMode={setJournalViewMode}
-            periodFilter={journalPeriodFilter}
-            onChangePeriodFilter={setJournalPeriodFilter}
-            filterStatus={journalFilterStatus}
-            onChangeFilterStatus={setJournalFilterStatus}
-            selectedMonthYear={journalSelectedMonth}
-            onChangeSelectedMonthYear={setJournalSelectedMonth}
-          />
-        )}
+          {activeTab === 'journal' && (
+            <TradingJournalSection
+              entries={journalEntries}
+              onAddEntry={handleAddJournalEntry}
+              onImportEntries={handleImportJournalEntries}
+              onUpdateEntry={handleUpdateJournalEntry}
+              onDeleteEntry={handleDeleteJournalEntry}
+              activeSymbol={activeAsset?.symbol}
+              viewMode={journalViewMode}
+              onChangeViewMode={setJournalViewMode}
+              periodFilter={journalPeriodFilter}
+              onChangePeriodFilter={setJournalPeriodFilter}
+              filterStatus={journalFilterStatus}
+              onChangeFilterStatus={setJournalFilterStatus}
+              selectedMonthYear={journalSelectedMonth}
+              onChangeSelectedMonthYear={setJournalSelectedMonth}
+            />
+          )}
 
-        {activeTab === 'portfolio' && (
-          <StockPortfolioSection
-            portfolio={portfolioStocks}
-            onAddStock={handleAddStock}
-            onUpdateStock={handleUpdateStock}
-            onDeleteStock={handleDeleteStock}
-            currentUser={currentUser}
-            lastSyncedAt={lastSyncedAt}
-            syncStatus={syncStatus}
-            onSyncUserData={handleManualUserSync}
-            onOpenAuthModal={() => setIsDriveModalOpen(true)}
-            onResetDefaultPortfolio={() => setPortfolioStocks(DEFAULT_PORTFOLIO_STOCKS)}
-            displayCurrency={portfolioDisplayCurrency}
-            onChangeDisplayCurrency={setPortfolioDisplayCurrency}
-            typeFilter={portfolioTypeFilter}
-            onChangeTypeFilter={setPortfolioTypeFilter}
-          />
-        )}
+          {activeTab === 'portfolio' && (
+            <StockPortfolioSection
+              portfolio={portfolioStocks}
+              onAddStock={handleAddStock}
+              onUpdateStock={handleUpdateStock}
+              onDeleteStock={handleDeleteStock}
+              currentUser={currentUser}
+              lastSyncedAt={lastSyncedAt}
+              syncStatus={syncStatus}
+              onSyncUserData={handleManualUserSync}
+              onOpenAuthModal={() => setIsDriveModalOpen(true)}
+              onResetDefaultPortfolio={() => setPortfolioStocks(DEFAULT_PORTFOLIO_STOCKS)}
+              displayCurrency={portfolioDisplayCurrency}
+              onChangeDisplayCurrency={setPortfolioDisplayCurrency}
+              typeFilter={portfolioTypeFilter}
+              onChangeTypeFilter={setPortfolioTypeFilter}
+            />
+          )}
 
-        {activeTab === 'fiscal' && (
-          <TaxOptimizationSection
-            activeTab={taxActiveSubTab}
-            onChangeActiveTab={setTaxActiveSubTab}
-            checkedItems={taxChecklist}
-            onToggleChecklist={handleToggleTaxChecklist}
-            assetValue={taxAssetValue}
-            onChangeAssetValue={setTaxAssetValue}
-            cashNeeded={taxCashNeeded}
-            onChangeCashNeeded={setTaxCashNeeded}
-            holdInitialCapital={taxHoldInitialCapital}
-            onChangeHoldInitialCapital={setTaxHoldInitialCapital}
-          />
-        )}
+          {activeTab === 'fiscal' && (
+            <TaxOptimizationSection
+              activeTab={taxActiveSubTab}
+              onChangeActiveTab={setTaxActiveSubTab}
+              checkedItems={taxChecklist}
+              onToggleChecklist={handleToggleTaxChecklist}
+              assetValue={taxAssetValue}
+              onChangeAssetValue={setTaxAssetValue}
+              cashNeeded={taxCashNeeded}
+              onChangeCashNeeded={setTaxCashNeeded}
+              holdInitialCapital={taxHoldInitialCapital}
+              onChangeHoldInitialCapital={setTaxHoldInitialCapital}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Unified Account & Google Drive Storage Modal */}
@@ -1935,6 +2137,62 @@ export default function App() {
         onClose={() => setIsMindsetModalOpen(false)}
         dayKey={todayDateKey}
       />
+      <Suspense fallback={null}>
+        {isLotCalcOpen && (
+          <LotSizeCalculatorModal
+            isOpen={isLotCalcOpen}
+            onClose={() => setIsLotCalcOpen(false)}
+            assets={assets}
+            initialAsset={activeAsset}
+            timeframe={timeframe}
+            initialEntry={lotCalcPreset.entry}
+            initialSl={lotCalcPreset.sl}
+            initialTp={lotCalcPreset.tp}
+            initialDirection={lotCalcPreset.direction}
+            onSaveScenario={handleSaveJournalScenario}
+          />
+        )}
+        {isAiCopilotOpen && (
+          <AiCopilotModal
+            isOpen={isAiCopilotOpen}
+            onClose={() => setIsAiCopilotOpen(false)}
+            asset={activeAsset}
+            candles={candles}
+            timeframe={timeframe}
+            indicators={indicators}
+            onSaveScenario={handleSaveJournalScenario}
+          />
+        )}
+        {isPriceAlertsOpen && (
+          <PriceAlertsModal
+            isOpen={isPriceAlertsOpen}
+            onClose={() => setIsPriceAlertsOpen(false)}
+            assets={assets}
+            activeAsset={activeAsset}
+            alerts={priceAlerts}
+            onAddAlert={handleAddPriceAlert}
+            onDeleteAlert={handleDeletePriceAlert}
+            onResetAlert={handleResetPriceAlert}
+            onClearTriggered={handleClearTriggeredAlerts}
+          />
+        )}
+      </Suspense>
+      {alertToast && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-1.5rem)] bg-amber-500/15 backdrop-blur-md border border-amber-400/50 text-amber-100 rounded-xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <BellRing className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>{alertToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAlertToast(null)}
+            className="text-amber-200 hover:text-white cursor-pointer"
+            aria-label={language === 'en' ? 'Dismiss' : 'Fermer'}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       <OfflineIndicator />
     </div>
   );

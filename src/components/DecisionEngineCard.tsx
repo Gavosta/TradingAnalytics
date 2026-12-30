@@ -20,6 +20,9 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Activity,
+  Calculator,
+  Sparkles,
+  BellRing,
 } from 'lucide-react';
 import { MarketDecisionScore, Asset, Candle } from '../types';
 import { formatWithTimezone } from '../utils/timezone';
@@ -31,6 +34,10 @@ interface DecisionEngineCardProps {
   asset: Asset;
   candles: Candle[];
   onRefresh?: () => void;
+  onOpenLotCalc?: (preset?: { entry?: number; sl?: number; tp?: number; direction?: 'BUY' | 'SELL' }) => void;
+  onOpenAiCopilot?: () => void;
+  onOpenPriceAlerts?: () => void;
+  activeAlertsCount?: number;
 }
 
 export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
@@ -38,6 +45,10 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
   asset,
   candles,
   onRefresh,
+  onOpenLotCalc,
+  onOpenAiCopilot,
+  onOpenPriceAlerts,
+  activeAlertsCount = 0,
 }) => {
   const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'checklist' | 'sessions' | 'geo_oil' | 'sentiment' | 'calendar_fomc' | 'counter_intuitive'>('checklist');
@@ -298,18 +309,88 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
         </div>
 
         {/* Signal Verdict */}
-        <div className="flex flex-col justify-center items-center md:items-start p-2">
-          <div className="text-xs text-slate-400 uppercase font-semibold mb-1">
+        <div className="flex flex-col justify-center items-center md:items-start p-2 space-y-2">
+          <div className="text-xs text-slate-400 uppercase font-semibold">
             {t('decision.algoRecommendation', 'Recommandation Algorithmique')}
           </div>
           <div
-            className={`px-4 py-2 rounded-lg border text-base font-extrabold tracking-wide uppercase inline-flex items-center gap-2 my-1.5 ${getBadgeStyle()}`}
+            className={`px-4 py-2 rounded-lg border text-base font-extrabold tracking-wide uppercase inline-flex items-center gap-2 ${getBadgeStyle()}`}
           >
             {decision.signalLabel}
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed mt-1">
+          <p className="text-xs text-slate-300 leading-relaxed">
             {decision.summaryText}
           </p>
+
+          {/* Dynamic ATR(14) Entry / SL / TP suggestion */}
+          {decision.algorithmicRecommendation.targetEntry > 0 && decision.algorithmicRecommendation.stopLossSuggest > 0 && (
+            <div className="w-full grid grid-cols-3 gap-1.5 pt-1 font-mono text-[11px]">
+              <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-center">
+                <div className="text-[10px] text-slate-400 uppercase">{language === 'fr' ? 'Entrée' : 'Entry'}</div>
+                <div className="text-slate-100 font-bold tabular-nums">
+                  {decision.algorithmicRecommendation.targetEntry.toFixed(asset.decimals ?? 2)}
+                </div>
+              </div>
+              <div className="bg-rose-500/10 border border-rose-500/25 rounded-lg px-2 py-1.5 text-center">
+                <div className="text-[10px] text-rose-300 uppercase">SL (1.5×ATR)</div>
+                <div className="text-rose-400 font-bold tabular-nums">
+                  {decision.algorithmicRecommendation.stopLossSuggest.toFixed(asset.decimals ?? 2)}
+                </div>
+              </div>
+              <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2 py-1.5 text-center">
+                <div className="text-[10px] text-emerald-300 uppercase">TP (3×ATR)</div>
+                <div className="text-emerald-400 font-bold tabular-nums">
+                  {decision.algorithmicRecommendation.takeProfitSuggest.toFixed(asset.decimals ?? 2)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Quick tools action bar */}
+          {(onOpenLotCalc || onOpenAiCopilot || onOpenPriceAlerts) && (
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1.5 w-full">
+              {onOpenLotCalc && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenLotCalc({
+                      entry: decision.algorithmicRecommendation.targetEntry,
+                      sl: decision.algorithmicRecommendation.stopLossSuggest,
+                      tp: decision.algorithmicRecommendation.takeProfitSuggest,
+                      direction: decision.totalScore >= 50 ? 'BUY' : 'SELL',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <Calculator className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>{language === 'fr' ? 'Calculer Lot / Risque' : 'Lot / Risk Calc'}</span>
+                </button>
+              )}
+              {onOpenAiCopilot && (
+                <button
+                  type="button"
+                  onClick={onOpenAiCopilot}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>{language === 'fr' ? 'Analyse IA' : 'AI Analysis'}</span>
+                </button>
+              )}
+              {onOpenPriceAlerts && (
+                <button
+                  type="button"
+                  onClick={onOpenPriceAlerts}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/35 text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5 text-amber-300" />
+                  <span>
+                    {language === 'fr' ? 'Alertes prix' : 'Price alerts'}
+                    {activeAlertsCount > 0 ? ` (${activeAlertsCount})` : ''}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -434,7 +515,17 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                       }`}
                     >
-                      {item.category}
+                      {language === 'en'
+                        ? ({
+                            Tendance: 'Trend',
+                            Indicateur: 'Indicator',
+                            Géopolitique: 'Geopolitics',
+                            Sentiment: 'Sentiment',
+                            'Calendrier Macro': 'Macro Calendar',
+                            Risque: 'Risk',
+                            'Niveau Clef': 'Key Level',
+                          } as Record<string, string>)[item.category] || item.category
+                        : item.category}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-normal pl-0 sm:pl-5">
@@ -485,7 +576,11 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
                   <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{language === 'fr' ? 'Achats des Banques Centrales' : 'Central Bank Purchases'}</span>
                 </span>
-                <span className="font-mono font-bold text-emerald-400 text-sm">1,037 {language === 'fr' ? 'Tonnes/an' : 'Tons/yr'}</span>
+                <span className="font-mono font-bold text-emerald-400 text-sm">
+                  {decision.macroCorrelations.centralBankGoldPurchasesTons > 0
+                    ? `${decision.macroCorrelations.centralBankGoldPurchasesTons.toLocaleString(language === 'fr' ? 'fr-FR' : 'en-US')} ${language === 'fr' ? 'Tonnes/an' : 'Tons/yr'}`
+                    : 'N/D'}
+                </span>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
                 {language === 'fr'
@@ -582,8 +677,31 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
             {/* Fear & Greed Index */}
             <div className="p-3.5 bg-slate-950 rounded-lg border border-slate-800 space-y-2">
               <div className="flex flex-wrap justify-between items-center gap-2 text-xs">
-                <span className="text-slate-400 font-semibold">{language === 'fr' ? 'Fear & Greed Index (Indice de Sentiment)' : 'Fear & Greed Index (Sentiment)'}</span>
-                <span className="font-mono font-bold text-emerald-400 text-sm">
+                <span className="text-slate-400 font-semibold flex items-center gap-1.5">
+                  <span>{language === 'fr' ? 'Fear & Greed Index (Sentiment)' : 'Fear & Greed Index (Sentiment)'}</span>
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                      decision.marketSentiment.fearGreedSource === 'live'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {decision.marketSentiment.fearGreedSource === 'live'
+                      ? 'LIVE'
+                      : language === 'fr'
+                      ? 'ESTIMÉ'
+                      : 'EST.'}
+                  </span>
+                </span>
+                <span
+                  className={`font-mono font-bold text-sm ${
+                    decision.marketSentiment.fearGreedIndex >= 55
+                      ? 'text-emerald-400'
+                      : decision.marketSentiment.fearGreedIndex <= 45
+                      ? 'text-rose-400'
+                      : 'text-amber-400'
+                  }`}
+                >
                   {decision.marketSentiment.fearGreedIndex} / 100
                 </span>
               </div>
@@ -595,43 +713,85 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
               </div>
               <p className="text-xs text-slate-300 font-medium text-center">
                 {decision.marketSentiment.fearGreedLabel}
+                {decision.marketSentiment.fearGreedSourceName
+                  ? ` · ${decision.marketSentiment.fearGreedSourceName}`
+                  : ''}
               </p>
             </div>
 
             {/* Long / Short Ratio */}
-            <div className="p-3.5 bg-slate-950 rounded-lg border border-slate-800 space-y-2">
-              <div className="flex flex-wrap justify-between items-center gap-2 text-xs">
-                <span className="text-slate-400 font-semibold">{language === 'fr' ? 'Ratio Long / Short Retail' : 'Retail Long / Short Ratio'}</span>
-                <span className="font-mono font-bold text-cyan-400 text-sm">
-                  1 : {decision.marketSentiment.longShortRatio}
-                </span>
-              </div>
-              <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden flex">
-                <div
-                  className="h-full bg-emerald-500"
-                  style={{ width: `${(decision.marketSentiment.longShortRatio / (1 + decision.marketSentiment.longShortRatio)) * 100}%` }}
-                />
-                <div
-                  className="h-full bg-rose-500"
-                  style={{ width: `${(1 / (1 + decision.marketSentiment.longShortRatio)) * 100}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-[11px] font-mono text-slate-400">
-                <span className="text-emerald-400 font-semibold">{language === 'fr' ? 'Acheteurs (Long): 63%' : 'Buyers (Long): 63%'}</span>
-                <span className="text-rose-400 font-semibold">{language === 'fr' ? 'Vendeurs (Short): 37%' : 'Sellers (Short): 37%'}</span>
-              </div>
-            </div>
+            {(() => {
+              const ratio = Math.max(0.05, decision.marketSentiment.longShortRatio || 1);
+              const longPct = Math.round((ratio / (1 + ratio)) * 100);
+              const shortPct = 100 - longPct;
+              return (
+                <div className="p-3.5 bg-slate-950 rounded-lg border border-slate-800 space-y-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2 text-xs">
+                    <span className="text-slate-400 font-semibold">{language === 'fr' ? 'Ratio Long / Short Retail' : 'Retail Long / Short Ratio'}</span>
+                    <span className="font-mono font-bold text-cyan-400 text-sm">
+                      {ratio.toFixed(2)} : 1
+                    </span>
+                  </div>
+                  <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden flex">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-500"
+                      style={{ width: `${longPct}%` }}
+                    />
+                    <div
+                      className="h-full bg-rose-500 transition-all duration-500"
+                      style={{ width: `${shortPct}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                    <span className="text-emerald-400 font-semibold">
+                      {language === 'fr' ? `Acheteurs (Long): ${longPct}%` : `Buyers (Long): ${longPct}%`}
+                    </span>
+                    <span className="text-rose-400 font-semibold">
+                      {language === 'fr' ? `Vendeurs (Short): ${shortPct}%` : `Sellers (Short): ${shortPct}%`}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs space-y-2">
             <div className="font-bold text-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span>{language === 'fr' ? 'Positionnement des Flux Institutionnels :' : 'Institutional Flow Positioning:'}</span>
-              <span className="text-emerald-400 font-mono font-bold uppercase">{language === 'fr' ? 'Accumulation' : 'Accumulation'} {decision.marketSentiment.institutionalBias}</span>
+              <span
+                className={`font-mono font-bold uppercase ${
+                  decision.marketSentiment.institutionalBias === 'BULLISH'
+                    ? 'text-emerald-400'
+                    : decision.marketSentiment.institutionalBias === 'BEARISH'
+                    ? 'text-rose-400'
+                    : 'text-amber-400'
+                }`}
+              >
+                {decision.marketSentiment.institutionalBias === 'BULLISH'
+                  ? language === 'fr'
+                    ? 'ACCUMULATION (HAUSSIER)'
+                    : 'ACCUMULATION (BULLISH)'
+                  : decision.marketSentiment.institutionalBias === 'BEARISH'
+                  ? language === 'fr'
+                    ? 'DISTRIBUTION (BAISSIER)'
+                    : 'DISTRIBUTION (BEARISH)'
+                  : language === 'fr'
+                  ? 'NEUTRE'
+                  : 'NEUTRAL'}
+              </span>
             </div>
             <p className="text-slate-400 leading-relaxed text-[11px]">
-              {language === 'fr'
-                ? "Les carnets d'ordres profonds indiquent un soutien acheteur constant sur les replis techniques. Les investisseurs institutionnels profitent de la volatilité temporaire pour accumuler."
-                : "Deep order books indicate sustained buy support on technical pullbacks. Institutional investors utilize temporary volatility to accumulate."}
+              {decision.marketSentiment.institutionalBias === 'BULLISH'
+                ? language === 'fr'
+                  ? 'La structure technique indique un soutien acheteur dominant sur les replis.'
+                  : 'Technical structure indicates dominant buy-side support on pullbacks.'
+                : decision.marketSentiment.institutionalBias === 'BEARISH'
+                ? language === 'fr'
+                  ? 'La pression vendeuse reste dominante sous les moyennes mobiles clés.'
+                  : 'Selling pressure remains dominant below key moving averages.'
+                : language === 'fr'
+                ? 'Flux équilibrés sans biais directionnel marqué à court terme.'
+                : 'Balanced flows with no strong directional bias in the short term.'}
             </p>
           </div>
         </div>

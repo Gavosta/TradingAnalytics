@@ -121,7 +121,12 @@ export const AiCopilotModal: React.FC<AiCopilotModalProps> = ({
     if (isOpen && !markdownReport && !loading) {
       fetchAiAnalysis();
     }
-  }, [isOpen]);
+  }, [isOpen, asset.symbol, timeframe]);
+
+  useEffect(() => {
+    setMarkdownReport('');
+    setErrorMsg(null);
+  }, [asset.symbol, timeframe]);
 
   if (!isOpen) return null;
 
@@ -146,7 +151,7 @@ export const AiCopilotModal: React.FC<AiCopilotModalProps> = ({
                   Analyste IA Gemini Copilot
                 </h3>
                 <span className="text-[10px] bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 font-mono px-1.5 py-0.5 rounded uppercase">
-                  Gemini 3.6 Flash
+                  Gemini 2.5 Flash
                 </span>
               </div>
               <p className="text-xs text-slate-400">

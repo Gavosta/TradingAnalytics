@@ -326,10 +326,69 @@ app.get("/api/economic-calendar", async (req, res) => {
 });
 
 // Cache for free public market candles & live quotes (Yahoo Finance - zero API keys required)
+const MAX_CANDLES_CACHE_ENTRIES = 250;
+const MAX_QUOTES_CACHE_ENTRIES = 400;
 const publicCandlesCache = new Map<string, { data: any[]; provider: string; timestamp: number }>();
 const publicQuotesCache = new Map<string, { data: any; timestamp: number }>();
 let fxRatesCache: { rates: Record<string, number>; source: string; updatedAt: string; timestamp: number } | null = null;
+let fearGreedCache: { value: number; classification: string; updatedAt: string; source: string; timestamp: number } | null = null;
 const liveNewsCacheByLang: Record<string, { items: any[]; syncedAt: string; timestamp: number }> = {};
+
+function setBoundedMap<T extends { timestamp: number }>(
+  map: Map<string, T>,
+  key: string,
+  value: T,
+  maxEntries: number
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+// Periodically evict stale cache entries to keep memory usage flat
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of publicCandlesCache.entries()) {
+    if (now - v.timestamp > 10 * 60_000) publicCandlesCache.delete(k);
+  }
+  for (const [k, v] of publicQuotesCache.entries()) {
+    if (now - v.timestamp > 5 * 60_000) publicQuotesCache.delete(k);
+  }
+  for (const [k, v] of aiRateLimitMap.entries()) {
+    if (v.resetAt <= now) aiRateLimitMap.delete(k);
+  }
+}, 5 * 60_000).unref();
+
+// Lightweight per-IP sliding-window rate limiter for AI endpoint (protects Gemini quota)
+const AI_RATE_LIMIT_WINDOW_MS = 60_000;
+const AI_RATE_LIMIT_MAX_REQUESTS = 10;
+const MAX_RATE_LIMIT_KEYS = 2000;
+const aiRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkAiRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const key = (ip || "unknown").slice(0, 64);
+  const existing = aiRateLimitMap.get(key);
+  if (!existing || existing.resetAt <= now) {
+    if (aiRateLimitMap.size >= MAX_RATE_LIMIT_KEYS) {
+      const oldestKey = aiRateLimitMap.keys().next().value;
+      if (oldestKey !== undefined) aiRateLimitMap.delete(oldestKey);
+    }
+    aiRateLimitMap.set(key, { count: 1, resetAt: now + AI_RATE_LIMIT_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  if (existing.count >= AI_RATE_LIMIT_MAX_REQUESTS) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) };
+  }
+  existing.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 const SERVER_YAHOO_SYMBOL_MAP: Record<string, string> = {
   // Indices
@@ -488,7 +547,7 @@ app.get("/api/public-candles", async (req, res) => {
       }
       if (candles.length > 0) {
         const provider = "Yahoo Finance Public API (Libre)";
-        publicCandlesCache.set(cacheKey, { data: candles, provider, timestamp: Date.now() });
+        setBoundedMap(publicCandlesCache, cacheKey, { data: candles, provider, timestamp: Date.now() }, MAX_CANDLES_CACHE_ENTRIES);
         return res.json({ provider, candles });
       }
     }
@@ -562,7 +621,7 @@ app.get("/api/public-quotes", async (req, res) => {
             provider: "Yahoo Finance Real-Time",
           };
           quotes[sym] = quotePayload;
-          publicQuotesCache.set(sym, { data: quotePayload, timestamp: Date.now() });
+          setBoundedMap(publicQuotesCache, sym, { data: quotePayload, timestamp: Date.now() }, MAX_QUOTES_CACHE_ENTRIES);
           break;
         }
       })
@@ -620,6 +679,66 @@ app.get("/api/fx-rates", async (req, res) => {
     return res.json(fxRatesCache);
   }
   return res.status(503).json({ error: "Taux de change temps réel temporairement indisponibles" });
+});
+
+// Live Fear & Greed Index endpoint (Alternative.me public feed, cached 10 min)
+app.get("/api/fear-greed", async (req, res) => {
+  const now = Date.now();
+  const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+  if (!forceRefresh && fearGreedCache && now - fearGreedCache.timestamp < 10 * 60_000) {
+    return res.json({
+      value: fearGreedCache.value,
+      classification: fearGreedCache.classification,
+      updatedAt: fearGreedCache.updatedAt,
+      source: fearGreedCache.source,
+    });
+  }
+
+  try {
+    const fetchRes = await fetch("https://api.alternative.me/fng/?limit=1", {
+      headers: { Accept: "application/json" },
+      signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(5000) : undefined,
+    });
+    if (fetchRes.ok) {
+      const json: any = await fetchRes.json();
+      const entry = json?.data?.[0];
+      const parsedVal = Number(entry?.value);
+      if (Number.isFinite(parsedVal) && parsedVal >= 0 && parsedVal <= 100) {
+        const classification = typeof entry?.value_classification === "string"
+          ? entry.value_classification.slice(0, 40)
+          : "Neutral";
+        const tsSec = Number(entry?.timestamp);
+        const updatedAt = Number.isFinite(tsSec) && tsSec > 0
+          ? new Date(tsSec * 1000).toISOString()
+          : new Date().toISOString();
+        fearGreedCache = {
+          value: Math.round(parsedVal),
+          classification,
+          updatedAt,
+          source: "Alternative.me",
+          timestamp: now,
+        };
+        return res.json({
+          value: fearGreedCache.value,
+          classification: fearGreedCache.classification,
+          updatedAt: fearGreedCache.updatedAt,
+          source: fearGreedCache.source,
+        });
+      }
+    }
+  } catch {
+    // Fall back to stale cache if available
+  }
+
+  if (fearGreedCache) {
+    return res.json({
+      value: fearGreedCache.value,
+      classification: fearGreedCache.classification,
+      updatedAt: fearGreedCache.updatedAt,
+      source: fearGreedCache.source,
+    });
+  }
+  return res.status(503).json({ error: "Fear & Greed Index temporairement indisponible" });
 });
 
 function decodeXmlEntities(str: string): string {
@@ -1021,8 +1140,20 @@ app.get("/api/news", async (req, res) => {
   res.json(payload);
 });
 
-// AI Market Analysis endpoint (100% live Gemini analysis)
+// AI Market Analysis endpoint (100% live Gemini analysis, rate-limited)
 app.post("/api/market-ai-analysis", async (req, res) => {
+  const clientIp =
+    (typeof req.headers["x-forwarded-for"] === "string"
+      ? req.headers["x-forwarded-for"].split(",")[0].trim()
+      : req.socket.remoteAddress) || "unknown";
+  const rate = checkAiRateLimit(clientIp);
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfterSec));
+    return res.status(429).json({
+      error: `Trop de requêtes d'analyse IA. Veuillez patienter ${rate.retryAfterSec}s.`,
+    });
+  }
+
   const {
     assetSymbol = 'ASSET',
     assetName = 'Actif',
@@ -1044,7 +1175,13 @@ app.post("/api/market-ai-analysis", async (req, res) => {
   } = req.body || {};
 
   try {
-    if (!assetSymbol || !currentPrice || Number(currentPrice) <= 0) {
+    const cleanSymbol = String(assetSymbol || '').trim().slice(0, 24);
+    const cleanName = String(assetName || '').trim().slice(0, 60);
+    const cleanTimeframe = String(timeframe || '1h').trim().slice(0, 10);
+    const cleanNotes = userNotes ? String(userNotes).trim().slice(0, 500) : '';
+    const numericPrice = Number(currentPrice);
+
+    if (!cleanSymbol || !Number.isFinite(numericPrice) || numericPrice <= 0) {
       return res.status(400).json({ error: "Symbole et prix marché en temps réel requis pour l'analyse." });
     }
 
@@ -1052,21 +1189,21 @@ app.post("/api/market-ai-analysis", async (req, res) => {
 
     const prompt = `
 Tu es "TraderAI Copilot", un assistant d'analyse technique boursière senior et gestionnaire de risques de niveau Wall Street.
-Analyse les données techniques réelles et les indicateurs actuels fournis ci-dessous pour l'actif **${assetName} (${assetSymbol})** sur l'unité de temps **${timeframe}**.
+Analyse les données techniques réelles et les indicateurs actuels fournis ci-dessous pour l'actif **${cleanName} (${cleanSymbol})** sur l'unité de temps **${cleanTimeframe}**.
 
 DONNÉES TECHNIQUES ACTUELLES :
-- Actif : ${assetName} (${assetSymbol})
-- Prix Actuel : $${currentPrice} (${priceChange24h >= 0 ? '+' : ''}${priceChange24h}%)
+- Actif : ${cleanName} (${cleanSymbol})
+- Prix Actuel : $${numericPrice} (${priceChange24h >= 0 ? '+' : ''}${priceChange24h}%)
 - Tendance globale identifiée : ${trend || 'Neutra/Mixte'}
 - RSI (14) : ${rsi?.value ?? 'N/A'} (Zone : ${rsi?.status ?? 'Neutre'})
 - MACD : Ligne = ${macd?.macdLine ?? 'N/A'}, Signal = ${macd?.signalLine ?? 'N/A'}, Histog. = ${macd?.histogram ?? 'N/A'} (${macd?.crossSignal ?? 'Neutre'})
 - Bandes de Bollinger : Supérieure = $${bollinger?.upper ?? 'N/A'}, Moyenne = $${bollinger?.middle ?? 'N/A'}, Inférieure = $${bollinger?.lower ?? 'N/A'} (Position : ${bollinger?.position ?? 'N/A'})
 - Moyennes Mobiles (EMA) : EMA 20 = $${ema20 ?? 'N/A'}, EMA 50 = $${ema50 ?? 'N/A'}, EMA 200 = $${ema200 ?? 'N/A'}
-- Niveaux de Support clés : ${supportLevels ? supportLevels.join(', ') : 'N/A'}
-- Niveaux de Résistance clés : ${resistanceLevels ? resistanceLevels.join(', ') : 'N/A'}
+- Niveaux de Support clés : ${Array.isArray(supportLevels) ? supportLevels.slice(0, 6).join(', ') : 'N/A'}
+- Niveaux de Résistance clés : ${Array.isArray(resistanceLevels) ? resistanceLevels.slice(0, 6).join(', ') : 'N/A'}
 - Niveaux Fibonacci : 38.2% ($${fibonacci?.['38.2%'] ?? 'N/A'}), 50% ($${fibonacci?.['50%'] ?? 'N/A'}), 61.8% ($${fibonacci?.['61.8%'] ?? 'N/A'})
 - Stochastique %K/%D : ${stochastic?.k ?? 'N/A'} / ${stochastic?.d ?? 'N/A'}
-${userNotes ? `- Notes additionnelles du trader : ${userNotes}` : ''}
+${cleanNotes ? `- Notes additionnelles du trader : ${cleanNotes}` : ''}
 
 Consignes impératives :
 1. Analyse objectivement la confluence des indicateurs (RSI + MACD + EMA + Bollinger + Supports/Résistances).

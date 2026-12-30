@@ -12,6 +12,7 @@ import {
   EconomicCalendarEvent,
   GeopoliticalFactor,
   NewsItem,
+  FearGreedLiveData,
 } from '../types';
 
 /**
@@ -241,6 +242,35 @@ export function detectSupportResistance(candles: Candle[]) {
 }
 
 /**
+ * Average True Range (ATR) using Wilder smoothing over the last `period` candles
+ */
+export function calculateATR(candles: Candle[], period = 14): number {
+  if (!Array.isArray(candles) || candles.length < 2) return 0;
+
+  const trueRanges: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const high = candles[i].high;
+    const low = candles[i].low;
+    const prevClose = candles[i - 1].close;
+    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+    if (Number.isFinite(tr) && tr >= 0) {
+      trueRanges.push(tr);
+    }
+  }
+
+  if (trueRanges.length === 0) return 0;
+  if (trueRanges.length < period) {
+    return trueRanges.reduce((acc, v) => acc + v, 0) / trueRanges.length;
+  }
+
+  let atr = trueRanges.slice(0, period).reduce((acc, v) => acc + v, 0) / period;
+  for (let i = period; i < trueRanges.length; i++) {
+    atr = (atr * (period - 1) + trueRanges[i]) / period;
+  }
+  return atr;
+}
+
+/**
  * Composite Decision Engine Evaluator (0 to 100 Score & Signal Verdict across Technicals, Geopolitics, Sentiment & Macro Calendar)
  */
 export function evaluateMarketDecision(
@@ -248,8 +278,11 @@ export function evaluateMarketDecision(
   asset?: Asset,
   allAssets: Asset[] = [],
   liveMacroEvents: EconomicCalendarEvent[] = [],
-  liveNewsItems: NewsItem[] = []
+  liveNewsItems: NewsItem[] = [],
+  liveFearGreed?: FearGreedLiveData | null,
+  lang: 'fr' | 'en' = 'fr'
 ): MarketDecisionScore {
+  const isFr = lang !== 'en';
   const findLiveAsset = (candidates: string[]) =>
     allAssets.find((a) => candidates.includes(a.symbol.toUpperCase()));
 
@@ -272,14 +305,18 @@ export function evaluateMarketDecision(
       sentimentScore: 50,
       macroCalendarScore: 50,
       signal: 'NEUTRAL',
-      signalLabel: 'CHARGEMENT / ATTENTE',
+      signalLabel: isFr ? 'CHARGEMENT / ATTENTE' : 'LOADING / HOLD',
       confidence: 50,
-      summaryText: 'Chargement des chandelles temps réel en cours pour établir la confluence.',
+      summaryText: isFr
+        ? 'Chargement des chandelles temps réel en cours pour établir la confluence.'
+        : 'Loading real-time candles to compute multi-factor confluence.',
       checklist: [],
       geopoliticalFactors: [],
       marketSentiment: {
-        fearGreedIndex: 50,
-        fearGreedLabel: 'Neutre',
+        fearGreedIndex: liveFearGreed?.value ?? 50,
+        fearGreedLabel: liveFearGreed?.classification || (isFr ? 'Neutre' : 'Neutral'),
+        fearGreedSource: liveFearGreed ? 'live' : 'estimated',
+        fearGreedSourceName: liveFearGreed?.source,
         longShortRatio: 1.0,
         retailBias: 'NEUTRAL',
         institutionalBias: 'NEUTRAL',
@@ -288,30 +325,54 @@ export function evaluateMarketDecision(
       macroCorrelations: {
         dxyPrice,
         dxyChange,
-        dxyCorrelationLabel: dxyPrice > 0 ? `Indice Dollar DXY en direct : $${dxyPrice} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)` : 'Flux DXY en cours de synchronisation',
+        dxyCorrelationLabel: dxyPrice > 0
+          ? isFr
+            ? `Indice Dollar DXY en direct : $${dxyPrice} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)`
+            : `Live US Dollar Index (DXY): $${dxyPrice} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)`
+          : isFr
+          ? 'Flux DXY en cours de synchronisation'
+          : 'DXY feed syncing',
         silverPrice,
         silverChange,
-        silverCorrelationLabel: silverPrice > 0 ? `Argent XAG/USD en direct : $${silverPrice} (${silverChange >= 0 ? '+' : ''}${silverChange}%)` : 'Flux XAG/USD en cours de synchronisation',
+        silverCorrelationLabel: silverPrice > 0
+          ? isFr
+            ? `Argent XAG/USD en direct : $${silverPrice} (${silverChange >= 0 ? '+' : ''}${silverChange}%)`
+            : `Live Silver XAG/USD: $${silverPrice} (${silverChange >= 0 ? '+' : ''}${silverChange}%)`
+          : isFr
+          ? 'Flux XAG/USD en cours de synchronisation'
+          : 'XAG/USD feed syncing',
         oilPrice,
         oilChange,
         riskPremiumScore: 60,
-        riskPremiumLabel: oilPrice > 0 ? `WTI Live : $${oilPrice} (${oilChange >= 0 ? '+' : ''}${oilChange}%)` : 'Flux WTI en attente',
+        riskPremiumLabel: oilPrice > 0
+          ? `WTI Live : $${oilPrice} (${oilChange >= 0 ? '+' : ''}${oilChange}%)`
+          : isFr
+          ? 'Flux WTI en attente'
+          : 'WTI feed pending',
         centralBankGoldPurchasesTons: 0,
-        centralBankLabel: 'Suivi flux banques centrales & taux en direct',
+        centralBankLabel: isFr
+          ? 'Suivi flux banques centrales & taux en direct'
+          : 'Tracking central bank flows & rates',
         counterIntuitiveReactions: [],
-        oilCorrelationLabel: oilPrice > 0 ? `Pétrole WTI en direct : $${oilPrice}/bbl` : 'Flux WTI en cours de synchronisation',
+        oilCorrelationLabel: oilPrice > 0
+          ? isFr
+            ? `Pétrole WTI en direct : $${oilPrice}/bbl`
+            : `Live WTI Crude: $${oilPrice}/bbl`
+          : isFr
+          ? 'Flux WTI en cours de synchronisation'
+          : 'WTI feed syncing',
       },
       movingAverages200H: {
         ema200: 0,
         sma200: 0,
         currentVsEmaPercent: 0,
-        trendStatus: 'En attente des données live',
+        trendStatus: isFr ? 'En attente des données live' : 'Waiting for live data',
       },
       momentum1h: {
         rocPercent: 0,
         rsi14: 50,
         score: 50,
-        momentumLabel: 'En attente',
+        momentumLabel: isFr ? 'En attente' : 'Pending',
       },
       algorithmicRecommendation: {
         action: 'NEUTRE / PATIENTER',
@@ -320,7 +381,7 @@ export function evaluateMarketDecision(
         targetEntry: asset?.price || 0,
         stopLossSuggest: 0,
         takeProfitSuggest: 0,
-        keyDrivers: ['Synchronisation du flux temps réel en cours'],
+        keyDrivers: [isFr ? 'Synchronisation du flux temps réel en cours' : 'Real-time market feed syncing'],
       },
     };
   }
@@ -362,27 +423,33 @@ export function evaluateMarketDecision(
     techPoints += 40;
     checklist.push({
       id: 'trend_ema_sma',
-      title: 'Tendance Majeure (Moyenne 200 Chandelles 1H)',
+      title: isFr ? 'Tendance Majeure (Moyenne 200 Chandelles 1H)' : 'Major Trend (200 H1 Candles Average)',
       category: 'Tendance',
       status: 'VALIDE',
-      description: `Prix ($${currentPrice.toFixed(2)}) au-dessus des 200 dernières chandelles 1H (EMA200: $${ema200.toFixed(2)}, SMA200: $${sma200.toFixed(2)}). Structure haussière confirmée.`,
+      description: isFr
+        ? `Prix ($${currentPrice.toFixed(2)}) au-dessus des 200 dernières chandelles 1H (EMA200: $${ema200.toFixed(2)}, SMA200: $${sma200.toFixed(2)}). Structure haussière confirmée.`
+        : `Price ($${currentPrice.toFixed(2)}) above the last 200 H1 candles (EMA200: $${ema200.toFixed(2)}, SMA200: $${sma200.toFixed(2)}). Bullish structure confirmed.`,
     });
   } else if (!isPriceAboveEma200 && !isPriceAboveSma200) {
     checklist.push({
       id: 'trend_ema_sma',
-      title: 'Tendance Majeure (Moyenne 200 Chandelles 1H)',
+      title: isFr ? 'Tendance Majeure (Moyenne 200 Chandelles 1H)' : 'Major Trend (200 H1 Candles Average)',
       category: 'Tendance',
       status: 'NON_VALIDE',
-      description: `Prix ($${currentPrice.toFixed(2)}) sous les 200 dernières chandelles 1H (EMA200: $${ema200.toFixed(2)}, SMA200: $${sma200.toFixed(2)}). Pression baissière prédominante.`,
+      description: isFr
+        ? `Prix ($${currentPrice.toFixed(2)}) sous les 200 dernières chandelles 1H (EMA200: $${ema200.toFixed(2)}, SMA200: $${sma200.toFixed(2)}). Pression baissière prédominante.`
+        : `Price ($${currentPrice.toFixed(2)}) below the last 200 H1 candles (EMA200: $${ema200.toFixed(2)}, SMA200: $${sma200.toFixed(2)}). Bearish pressure dominant.`,
     });
   } else {
     techPoints += 20;
     checklist.push({
       id: 'trend_ema_sma',
-      title: 'Tendance Majeure (Moyenne 200 Chandelles 1H)',
+      title: isFr ? 'Tendance Majeure (Moyenne 200 Chandelles 1H)' : 'Major Trend (200 H1 Candles Average)',
       category: 'Tendance',
       status: 'ATTENTION',
-      description: `Prix ($${currentPrice.toFixed(2)}) en zone de confluence entre EMA200 ($${ema200.toFixed(2)}) et SMA200 ($${sma200.toFixed(2)}) sur 200 chandelles 1H.`,
+      description: isFr
+        ? `Prix ($${currentPrice.toFixed(2)}) en zone de confluence entre EMA200 ($${ema200.toFixed(2)}) et SMA200 ($${sma200.toFixed(2)}) sur 200 chandelles 1H.`
+        : `Price ($${currentPrice.toFixed(2)}) between EMA200 ($${ema200.toFixed(2)}) and SMA200 ($${sma200.toFixed(2)}) across 200 H1 candles.`,
     });
   }
 
@@ -391,27 +458,33 @@ export function evaluateMarketDecision(
     techPoints += 30;
     checklist.push({
       id: 'rsi_status',
-      title: 'Niveau Momentum RSI (14)',
+      title: isFr ? 'Niveau Momentum RSI (14)' : 'RSI (14) Momentum Level',
       category: 'Indicateur',
       status: 'VALIDE',
-      description: `RSI neutre à ${currentRSI.toFixed(1)} : Pas de surachat ni de survente extrême.`,
+      description: isFr
+        ? `RSI neutre à ${currentRSI.toFixed(1)} : Pas de surachat ni de survente extrême.`
+        : `Neutral RSI at ${currentRSI.toFixed(1)}: No extreme overbought or oversold condition.`,
     });
   } else if (currentRSI < 38) {
     techPoints += 35;
     checklist.push({
       id: 'rsi_status',
-      title: 'Niveau Momentum RSI (14)',
+      title: isFr ? 'Niveau Momentum RSI (14)' : 'RSI (14) Momentum Level',
       category: 'Indicateur',
       status: 'VALIDE',
-      description: `RSI à ${currentRSI.toFixed(1)} en zone de SURVENTE : Opportunité potentielle de rebond (Achat).`,
+      description: isFr
+        ? `RSI à ${currentRSI.toFixed(1)} en zone de SURVENTE : Opportunité potentielle de rebond (Achat).`
+        : `RSI at ${currentRSI.toFixed(1)} in OVERSOLD zone: Potential rebound opportunity (Buy).`,
     });
   } else if (currentRSI > 68) {
     checklist.push({
       id: 'rsi_status',
-      title: 'Niveau Momentum RSI (14)',
+      title: isFr ? 'Niveau Momentum RSI (14)' : 'RSI (14) Momentum Level',
       category: 'Indicateur',
       status: 'ATTENTION',
-      description: `RSI à ${currentRSI.toFixed(1)} en zone de SURACHAT : Risque d'essoufflement ou prise de profit.`,
+      description: isFr
+        ? `RSI à ${currentRSI.toFixed(1)} en zone de SURACHAT : Risque d'essoufflement ou prise de profit.`
+        : `RSI at ${currentRSI.toFixed(1)} in OVERBOUGHT zone: Risk of exhaustion or profit-taking.`,
     });
   } else {
     techPoints += 18;
@@ -422,18 +495,22 @@ export function evaluateMarketDecision(
     techPoints += 30;
     checklist.push({
       id: 'ema_align',
-      title: 'Alignement EMA Short-Term (EMA20 > EMA50)',
+      title: isFr ? 'Alignement EMA Short-Term (EMA20 > EMA50)' : 'Short-Term EMA Alignment (EMA20 > EMA50)',
       category: 'Indicateur',
       status: 'VALIDE',
-      description: `EMA20 ($${ema20.toFixed(2)}) au-dessus de l'EMA50 ($${ema50.toFixed(2)}). Dynamique acheteuse rapide.`,
+      description: isFr
+        ? `EMA20 ($${ema20.toFixed(2)}) au-dessus de l'EMA50 ($${ema50.toFixed(2)}). Dynamique acheteuse rapide.`
+        : `EMA20 ($${ema20.toFixed(2)}) above EMA50 ($${ema50.toFixed(2)}). Short-term bullish momentum.`,
     });
   } else {
     checklist.push({
       id: 'ema_align',
-      title: 'Alignement EMA Short-Term (EMA20 < EMA50)',
+      title: isFr ? 'Alignement EMA Short-Term (EMA20 < EMA50)' : 'Short-Term EMA Alignment (EMA20 < EMA50)',
       category: 'Indicateur',
       status: 'ATTENTION',
-      description: `EMA20 ($${ema20.toFixed(2)}) sous l'EMA50 ($${ema50.toFixed(2)}). Consolidation ou correction locale.`,
+      description: isFr
+        ? `EMA20 ($${ema20.toFixed(2)}) sous l'EMA50 ($${ema50.toFixed(2)}). Consolidation ou correction locale.`
+        : `EMA20 ($${ema20.toFixed(2)}) below EMA50 ($${ema50.toFixed(2)}). Consolidation or local pullback.`,
     });
   }
 
@@ -663,40 +740,86 @@ export function evaluateMarketDecision(
   // ==========================================
   // PILLAR 3: MARKET SENTIMENT & POSITIONING (20%)
   // ==========================================
-  let sentimentScore = 70;
-  let fearGreedIndex = 68;
-  let fearGreedLabel = 'Avidité Modérée (Bullish)';
-  let longShortRatio = 1.72; // 63% longs
+  const translateFearGreed = (cls: string, val: number): string => {
+    const c = (cls || '').toLowerCase();
+    if (isFr) {
+      if (c.includes('extreme fear') || val <= 25) return 'Peur Extrême (Live)';
+      if (c.includes('fear') || val <= 45) return 'Peur du Marché (Live)';
+      if (c.includes('extreme greed') || val >= 75) return 'Avidité Extrême (Live)';
+      if (c.includes('greed') || val >= 55) return 'Avidité Modérée (Live)';
+      return 'Neutre (Live)';
+    }
+    return `${cls || (val <= 45 ? 'Fear' : val >= 55 ? 'Greed' : 'Neutral')} (Live)`;
+  };
+
+  let sentimentScore = 50;
+  let fearGreedIndex = 50;
+  let fearGreedLabel = isFr ? 'Neutre (Estimé)' : 'Neutral (Estimated)';
+  let fearGreedSource: 'live' | 'estimated' = 'estimated';
+  let fearGreedSourceName: string | undefined;
+  let longShortRatio = 1.0;
 
   if (technicalScore > 65) {
     fearGreedIndex = 72;
-    fearGreedLabel = 'Avidité Forte (Accumulation)';
+    fearGreedLabel = isFr ? 'Avidité Forte (Estimé)' : 'Strong Greed (Estimated)';
     longShortRatio = 1.85;
-    sentimentScore = 78;
+    sentimentScore = 76;
+  } else if (technicalScore >= 55) {
+    fearGreedIndex = 62;
+    fearGreedLabel = isFr ? 'Avidité Modérée (Estimé)' : 'Moderate Greed (Estimated)';
+    longShortRatio = 1.45;
+    sentimentScore = 64;
   } else if (technicalScore < 40) {
     fearGreedIndex = 32;
-    fearGreedLabel = 'Peur du Marché (Consolidation)';
-    longShortRatio = 0.82;
-    sentimentScore = 38;
+    fearGreedLabel = isFr ? 'Peur du Marché (Estimé)' : 'Market Fear (Estimated)';
+    longShortRatio = 0.72;
+    sentimentScore = 34;
+  } else {
+    fearGreedIndex = 50;
+    fearGreedLabel = isFr ? 'Neutre (Estimé)' : 'Neutral (Estimated)';
+    longShortRatio = 1.05;
+    sentimentScore = 50;
+  }
+
+  if (liveFearGreed && Number.isFinite(liveFearGreed.value)) {
+    fearGreedIndex = Math.max(0, Math.min(100, Math.round(liveFearGreed.value)));
+    fearGreedLabel = translateFearGreed(liveFearGreed.classification, fearGreedIndex);
+    fearGreedSource = 'live';
+    fearGreedSourceName = liveFearGreed.source;
+    // Blend live global sentiment with technical positioning for balanced pillar score
+    sentimentScore = Math.round(fearGreedIndex * 0.65 + sentimentScore * 0.35);
+    // Keep L/S ratio coherent with sentiment & technicals
+    if (fearGreedIndex >= 65) longShortRatio = Number((1.4 + (fearGreedIndex - 65) * 0.02).toFixed(2));
+    else if (fearGreedIndex <= 35) longShortRatio = Number((0.65 + fearGreedIndex * 0.008).toFixed(2));
+    else longShortRatio = Number((0.85 + ((fearGreedIndex - 35) / 30) * 0.55).toFixed(2));
   }
 
   const retailBiasVal: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = longShortRatio > 1.2 ? 'BULLISH' : longShortRatio < 0.9 ? 'BEARISH' : 'NEUTRAL';
-  const instBiasVal: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = technicalScore >= 50 ? 'BULLISH' : 'BEARISH';
+  const instBiasVal: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = technicalScore >= 55 ? 'BULLISH' : technicalScore <= 42 ? 'BEARISH' : 'NEUTRAL';
 
   const marketSentiment = {
     fearGreedIndex,
     fearGreedLabel,
+    fearGreedSource,
+    fearGreedSourceName,
     longShortRatio,
     retailBias: retailBiasVal,
     institutionalBias: instBiasVal,
   };
 
+  const longPctCalc = Math.round((longShortRatio / (1 + longShortRatio)) * 100);
+  const shortPctCalc = 100 - longPctCalc;
+
   checklist.push({
     id: 'sentiment_check',
-    title: `Indice de Sentiment & Positioning (${fearGreedIndex}/100)`,
+    title: isFr
+      ? `Indice de Sentiment & Positioning (${fearGreedIndex}/100)`
+      : `Sentiment Index & Positioning (${fearGreedIndex}/100)`,
     category: 'Sentiment',
     status: sentimentScore >= 60 ? 'VALIDE' : sentimentScore <= 40 ? 'NON_VALIDE' : 'ATTENTION',
-    description: `Sentiment: ${fearGreedLabel} | Ratio Long/Short Retail: ${longShortRatio} (Flux institutionnels acheteurs).`,
+    description: isFr
+      ? `Sentiment: ${fearGreedLabel} | Ratio Long/Short: ${longShortRatio} (${longPctCalc}% Long / ${shortPctCalc}% Short).`
+      : `Sentiment: ${fearGreedLabel} | Long/Short Ratio: ${longShortRatio} (${longPctCalc}% Long / ${shortPctCalc}% Short).`,
   });
 
   // ==========================================
@@ -720,7 +843,9 @@ export function evaluateMarketDecision(
 
   checklist.push({
     id: 'macro_check',
-    title: 'Calendrier Macro-Économique Live (Forex Factory)',
+    title: isFr
+      ? 'Calendrier Macro-Économique Live (Forex Factory)'
+      : 'Live Macro-Economic Calendar (Forex Factory)',
     category: 'Calendrier Macro',
     status:
       economicEvents.length === 0
@@ -732,69 +857,113 @@ export function evaluateMarketDecision(
         : 'ATTENTION',
     description:
       economicEvents.length > 0
-        ? `${economicEvents.length} annonce(s) macro live (dont ${highImpactEvents.length} à impact fort) — ${bullishMacroCount} haussière(s), ${bearishMacroCount} baissière(s), ${neutralMacroCount} neutre(s) (score ${macroCalendarScore}/100).`
-        : 'Synchronisation du flux officiel Forex Factory en cours.',
+        ? isFr
+          ? `${economicEvents.length} annonce(s) macro live (dont ${highImpactEvents.length} à impact fort) — ${bullishMacroCount} haussière(s), ${bearishMacroCount} baissière(s), ${neutralMacroCount} neutre(s) (score ${macroCalendarScore}/100).`
+          : `${economicEvents.length} live macro release(s) (${highImpactEvents.length} high-impact) — ${bullishMacroCount} bullish, ${bearishMacroCount} bearish, ${neutralMacroCount} neutral (score ${macroCalendarScore}/100).`
+        : isFr
+        ? 'Synchronisation du flux officiel Forex Factory en cours.'
+        : 'Syncing live Forex Factory feed.',
   });
 
   // Calculate SMA 200 and EMA 200 over candles
   const currentVsEmaPercent = ((currentPrice - ema200) / ema200) * 100;
 
-  let trendStatus = 'NEUTRE (200H)';
+  let trendStatus = isFr ? 'NEUTRE (200H)' : 'NEUTRAL (200H)';
   if (currentPrice > ema200 && currentPrice > sma200) {
-    trendStatus = 'HAUSSIER FORT (Prix > EMA200 & SMA200 - 200 Chandelles 1H)';
+    trendStatus = isFr
+      ? 'HAUSSIER FORT (Prix > EMA200 & SMA200 - 200 Chandelles 1H)'
+      : 'STRONG BULLISH (Price > EMA200 & SMA200 - 200 H1 Candles)';
   } else if (currentPrice > ema200) {
-    trendStatus = 'HAUSSIER MODÉRÉ (Prix > EMA200 - 200H)';
+    trendStatus = isFr
+      ? 'HAUSSIER MODÉRÉ (Prix > EMA200 - 200H)'
+      : 'MODERATE BULLISH (Price > EMA200 - 200H)';
   } else if (currentPrice < ema200 && currentPrice < sma200) {
-    trendStatus = 'BAISSIER FORT (Prix < EMA200 & SMA200 - 200 Chandelles 1H)';
+    trendStatus = isFr
+      ? 'BAISSIER FORT (Prix < EMA200 & SMA200 - 200 Chandelles 1H)'
+      : 'STRONG BEARISH (Price < EMA200 & SMA200 - 200 H1 Candles)';
   } else if (currentPrice < ema200) {
-    trendStatus = 'BAISSIER MODÉRÉ (Prix < EMA200 - 200H)';
+    trendStatus = isFr
+      ? 'BAISSIER MODÉRÉ (Prix < EMA200 - 200H)'
+      : 'MODERATE BEARISH (Price < EMA200 - 200H)';
   }
 
   // Momentum Calculation (ROC over last 14 candles)
   const prev14Close = closes[Math.max(0, closes.length - 15)] || currentPrice;
   const rocPercent = ((currentPrice - prev14Close) / prev14Close) * 100;
   let momentumScore = 50;
-  let momentumLabel = 'Neutre';
+  let momentumLabel = isFr ? 'Neutre' : 'Neutral';
   if (rocPercent > 1.5 && currentRSI > 55) {
     momentumScore = 85;
-    momentumLabel = 'Fort Momentum Haussier (+ ' + rocPercent.toFixed(2) + '%)';
+    momentumLabel = isFr
+      ? `Fort Momentum Haussier (+${rocPercent.toFixed(2)}%)`
+      : `Strong Bullish Momentum (+${rocPercent.toFixed(2)}%)`;
   } else if (rocPercent > 0.3) {
     momentumScore = 65;
-    momentumLabel = 'Momentum Positif Modéré (+ ' + rocPercent.toFixed(2) + '%)';
+    momentumLabel = isFr
+      ? `Momentum Positif Modéré (+${rocPercent.toFixed(2)}%)`
+      : `Moderate Positive Momentum (+${rocPercent.toFixed(2)}%)`;
   } else if (rocPercent < -1.5 && currentRSI < 45) {
     momentumScore = 20;
-    momentumLabel = 'Pression Vendeuse Intelligente (- ' + Math.abs(rocPercent).toFixed(2) + '%)';
+    momentumLabel = isFr
+      ? `Pression Vendeuse Marquée (-${Math.abs(rocPercent).toFixed(2)}%)`
+      : `Heavy Selling Pressure (-${Math.abs(rocPercent).toFixed(2)}%)`;
   } else if (rocPercent < -0.3) {
     momentumScore = 38;
-    momentumLabel = 'Momentum Biais Baissier (- ' + Math.abs(rocPercent).toFixed(2) + '%)';
+    momentumLabel = isFr
+      ? `Momentum Biais Baissier (-${Math.abs(rocPercent).toFixed(2)}%)`
+      : `Bearish Bias Momentum (-${Math.abs(rocPercent).toFixed(2)}%)`;
   }
 
-  // Macro Correlations (DXY, Silver XAG/USD, Oil WTI/Brent, Risk Premium, Central Bank Purchases, Counter-Intuitive Reactions)
+  // Macro Correlations
   const isCryptoOrGold = asset?.category === 'crypto' || asset?.symbol.includes('XAU') || asset?.category === 'commodities';
-  
-  const counterIntuitiveReactions = [
-    {
-      id: 'react_1',
-      eventName: 'Annonce CPI Supérieur aux Attentes',
-      marketResponse: 'Short Squeeze Immédiat & Rebond V-Shape',
-      explanation: 'Le marché interprète l’inflation résiduelle comme un pic de fin de cycle, déclenchant des rachats de positions short par les algorithmes.',
-      impactType: 'SQUEEZE' as const,
-    },
-    {
-      id: 'react_2',
-      eventName: 'Décision de Taux FOMC / FED',
-      marketResponse: 'Mouvement Contre-Intuitif "Sell the rumor, buy the news"',
-      explanation: 'Absorption de la liquidité par la spéculation institutionnelle suite aux déclarations accommodantes de Jerome Powell.',
-      impactType: 'CONTRARIAN' as const,
-    },
-    {
-      id: 'react_3',
-      eventName: 'Tensions Géopolitiques & Flambée du Pétrole',
-      marketResponse: 'Accélération de la Demande d’Actifs Refuges (Or & Argent)',
-      explanation: 'Compensation de la volatilité actions par la hausse de la prime de risque souveraine.',
-      impactType: 'NEWS_DIVERGENT' as const,
-    },
-  ];
+
+  const counterIntuitiveReactions = isFr
+    ? [
+        {
+          id: 'react_1',
+          eventName: 'Annonce CPI Supérieur aux Attentes',
+          marketResponse: 'Short Squeeze Immédiat & Rebond V-Shape',
+          explanation: 'Le marché interprète l’inflation résiduelle comme un pic de fin de cycle, déclenchant des rachats de positions short par les algorithmes.',
+          impactType: 'SQUEEZE' as const,
+        },
+        {
+          id: 'react_2',
+          eventName: 'Décision de Taux FOMC / FED',
+          marketResponse: 'Mouvement Contre-Intuitif "Sell the rumor, buy the news"',
+          explanation: 'Absorption de la liquidité par la spéculation institutionnelle suite aux déclarations accommodantes de la banque centrale.',
+          impactType: 'CONTRARIAN' as const,
+        },
+        {
+          id: 'react_3',
+          eventName: 'Tensions Géopolitiques & Flambée du Pétrole',
+          marketResponse: 'Accélération de la Demande d’Actifs Refuges (Or & Argent)',
+          explanation: 'Compensation de la volatilité actions par la hausse de la prime de risque souveraine.',
+          impactType: 'NEWS_DIVERGENT' as const,
+        },
+      ]
+    : [
+        {
+          id: 'react_1',
+          eventName: 'Hotter-Than-Expected CPI Release',
+          marketResponse: 'Immediate Short Squeeze & V-Shape Rebound',
+          explanation: 'Markets price sticky inflation as a late-cycle peak, triggering algorithmic short-covering.',
+          impactType: 'SQUEEZE' as const,
+        },
+        {
+          id: 'react_2',
+          eventName: 'FOMC / FED Rate Decision',
+          marketResponse: 'Counter-Intuitive "Sell the rumor, buy the news"',
+          explanation: 'Liquidity absorption by institutional desks following dovish or balanced central bank guidance.',
+          impactType: 'CONTRARIAN' as const,
+        },
+        {
+          id: 'react_3',
+          eventName: 'Geopolitical Escalation & Oil Spike',
+          marketResponse: 'Accelerating Safe-Haven Demand (Gold & Silver)',
+          explanation: 'Equity volatility offset by rising sovereign risk premiums and defensive hedging.',
+          impactType: 'NEWS_DIVERGENT' as const,
+        },
+      ];
 
   const dxyStr = dxyPrice > 0 ? `$${dxyPrice}` : 'N/D';
   const silverStr = silverPrice > 0 ? `$${silverPrice}` : 'N/D';
@@ -808,24 +977,44 @@ export function evaluateMarketDecision(
     oilPrice,
     oilChange,
     riskPremiumScore: oilChange > 1 ? 82 : oilChange > 0 ? 68 : 52,
-    riskPremiumLabel: oilPrice > 0 ? `WTI Live : ${oilStr} (${oilChange >= 0 ? '+' : ''}${oilChange}%)` : 'Flux WTI en attente',
+    riskPremiumLabel: oilPrice > 0
+      ? `WTI Live : ${oilStr} (${oilChange >= 0 ? '+' : ''}${oilChange}%)`
+      : isFr
+      ? 'Flux WTI en attente'
+      : 'WTI feed pending',
     centralBankGoldPurchasesTons: 1037,
-    centralBankLabel: 'Données annuelles World Gold Council (+1 037 T/an)',
+    centralBankLabel: isFr
+      ? 'Référence World Gold Council (+1 037 T/an)'
+      : 'World Gold Council reference (+1,037 T/yr)',
     counterIntuitiveReactions,
     dxyCorrelationLabel:
       dxyPrice > 0
         ? isCryptoOrGold
-          ? `Corrélation inverse avec DXY en direct (${dxyStr}, ${dxyChange >= 0 ? '+' : ''}${dxyChange}%) pour ${asset?.symbol || 'cet actif'}`
-          : `Indice Dollar DXY en direct : ${dxyStr} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)`
-        : 'Flux DXY en cours de synchronisation',
+          ? isFr
+            ? `Corrélation inverse avec DXY en direct (${dxyStr}, ${dxyChange >= 0 ? '+' : ''}${dxyChange}%) pour ${asset?.symbol || 'cet actif'}`
+            : `Inverse live DXY correlation (${dxyStr}, ${dxyChange >= 0 ? '+' : ''}${dxyChange}%) for ${asset?.symbol || 'this asset'}`
+          : isFr
+          ? `Indice Dollar DXY en direct : ${dxyStr} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)`
+          : `Live US Dollar Index (DXY): ${dxyStr} (${dxyChange >= 0 ? '+' : ''}${dxyChange}%)`
+        : isFr
+        ? 'Flux DXY en cours de synchronisation'
+        : 'DXY feed syncing',
     silverCorrelationLabel:
       silverPrice > 0
-        ? `Corrélation directe Argent XAG/USD en direct : ${silverStr} (${silverChange >= 0 ? '+' : ''}${silverChange}%)`
-        : 'Flux XAG/USD en cours de synchronisation',
+        ? isFr
+          ? `Corrélation directe Argent XAG/USD en direct : ${silverStr} (${silverChange >= 0 ? '+' : ''}${silverChange}%)`
+          : `Live Silver XAG/USD correlation: ${silverStr} (${silverChange >= 0 ? '+' : ''}${silverChange}%)`
+        : isFr
+        ? 'Flux XAG/USD en cours de synchronisation'
+        : 'XAG/USD feed syncing',
     oilCorrelationLabel:
       oilPrice > 0
-        ? `Pétrole WTI en direct : ${oilStr}/bbl (${oilChange >= 0 ? '+' : ''}${oilChange}%)`
-        : 'Flux WTI en cours de synchronisation',
+        ? isFr
+          ? `Pétrole WTI en direct : ${oilStr}/bbl (${oilChange >= 0 ? '+' : ''}${oilChange}%)`
+          : `Live WTI Crude: ${oilStr}/bbl (${oilChange >= 0 ? '+' : ''}${oilChange}%)`
+        : isFr
+        ? 'Flux WTI en cours de synchronisation'
+        : 'WTI feed syncing',
   };
 
   const movingAverages200H = {
@@ -853,42 +1042,72 @@ export function evaluateMarketDecision(
       macroCalendarScore * 0.20
   );
 
+  // Build dynamic factual summary drivers from actual pillar scores (never hardcoded "CPI favorable")
+  const pillarDriversFr = [
+    `Technique ${technicalScore}/100`,
+    `Géopolitique ${geopoliticalScore}/100`,
+    `Sentiment ${sentimentScore}/100${fearGreedSource === 'live' ? ' (Live)' : ''}`,
+    `Macro ${macroCalendarScore}/100`,
+  ].join(' · ');
+
+  const pillarDriversEn = [
+    `Technical ${technicalScore}/100`,
+    `Geopolitics ${geopoliticalScore}/100`,
+    `Sentiment ${sentimentScore}/100${fearGreedSource === 'live' ? ' (Live)' : ''}`,
+    `Macro ${macroCalendarScore}/100`,
+  ].join(' · ');
+
   let signal: SignalVerdict = 'NEUTRAL';
-  let signalLabel = 'NEUTRE / ATTENTE';
+  let signalLabel = isFr ? 'NEUTRE / ATTENTE' : 'NEUTRAL / HOLD';
   let recAction: 'ACHETER (BUY)' | 'ACHAT FORT' | 'NEUTRE / PATIENTER' | 'VENDRE (SELL)' | 'VENTE FORTE' = 'NEUTRE / PATIENTER';
-  let summaryText =
-    'Le marché présente des signaux contradictoires entre les indicateurs et le macro-calendrier. Attendre une confirmation.';
+  let summaryText = isFr
+    ? `Signaux mixtes (${totalScore}/100) — ${pillarDriversFr}. Attendre une confirmation claire avant d'entrer.`
+    : `Mixed signals (${totalScore}/100) — ${pillarDriversEn}. Wait for clearer confirmation before entering.`;
 
   if (totalScore >= 78) {
     signal = 'STRONG_BUY';
-    signalLabel = 'ACHAT FORT 🟢🟢';
+    signalLabel = isFr ? 'ACHAT FORT 🟢🟢' : 'STRONG BUY 🟢🟢';
     recAction = 'ACHAT FORT';
-    summaryText = `Excellente confluence multi-facteurs (${totalScore}/100) : Technique haussière + Macro CPI favorable + Sentiment institutionnel très positif.`;
+    summaryText = isFr
+      ? `Forte confluence haussière (${totalScore}/100) — ${pillarDriversFr}.`
+      : `Strong bullish confluence (${totalScore}/100) — ${pillarDriversEn}.`;
   } else if (totalScore >= 60) {
     signal = 'BUY';
-    signalLabel = 'ACHAT PRUDENT 🟢';
+    signalLabel = isFr ? 'ACHAT PRUDENT 🟢' : 'CAUTIOUS BUY 🟢';
     recAction = 'ACHETER (BUY)';
-    summaryText = `Biais acheteur confirmé (${totalScore}/100) : Structure technique solide soutenue par le contexte géopolitique et le sentiment de marché.`;
+    summaryText = isFr
+      ? `Biais acheteur confirmé (${totalScore}/100) — ${pillarDriversFr}.`
+      : `Confirmed bullish bias (${totalScore}/100) — ${pillarDriversEn}.`;
   } else if (totalScore <= 30) {
     signal = 'STRONG_SELL';
-    signalLabel = 'VENTE FORTE 🔴🔴';
+    signalLabel = isFr ? 'VENTE FORTE 🔴🔴' : 'STRONG SELL 🔴🔴';
     recAction = 'VENTE FORTE';
-    summaryText = `Pression baissière extrême (${totalScore}/100) : Rupture des supports techniques cumulée à des vents contraires géopolitiques.`;
+    summaryText = isFr
+      ? `Forte pression baissière (${totalScore}/100) — ${pillarDriversFr}.`
+      : `Strong bearish pressure (${totalScore}/100) — ${pillarDriversEn}.`;
   } else if (totalScore <= 45) {
     signal = 'SELL';
-    signalLabel = 'VENTE PRUDENTE 🔴';
+    signalLabel = isFr ? 'VENTE PRUDENTE 🔴' : 'CAUTIOUS SELL 🔴';
     recAction = 'VENDRE (SELL)';
-    summaryText = `Biais baissier prédominant (${totalScore}/100) : Risque de récorrection, essoufflement du momentum d'achat.`;
+    summaryText = isFr
+      ? `Biais baissier prédominant (${totalScore}/100) — ${pillarDriversFr}.`
+      : `Predominant bearish bias (${totalScore}/100) — ${pillarDriversEn}.`;
   }
 
   const confidence = Math.min(98, Math.max(45, Math.abs(totalScore - 50) * 2 + 35));
 
-  // Calculate Algorithmic Entry/SL/TP suggestions
+  // Real ATR(14)-based Entry/SL/TP suggestions (falls back to 1.5% only if candles lack H/L range)
   const targetEntry = currentPrice;
   const isBuy = totalScore >= 50;
-  const atrEstimate = currentPrice * 0.015;
-  const stopLossSuggest = isBuy ? currentPrice - atrEstimate * 1.5 : currentPrice + atrEstimate * 1.5;
-  const takeProfitSuggest = isBuy ? currentPrice + atrEstimate * 3.0 : currentPrice - atrEstimate * 3.0;
+  const computedAtr = calculateATR(candles, 14);
+  const atrIsEstimated = !(computedAtr > 0 && Number.isFinite(computedAtr));
+  const effectiveAtr = atrIsEstimated ? currentPrice * 0.015 : computedAtr;
+  const slDistance = effectiveAtr * 1.5;
+  const tpDistance = effectiveAtr * 3.0;
+  const decimals = asset?.decimals ?? (currentPrice < 10 ? 4 : 2);
+  const stopLossSuggest = Number((isBuy ? currentPrice - slDistance : currentPrice + slDistance).toFixed(decimals));
+  const takeProfitSuggest = Number((isBuy ? currentPrice + tpDistance : currentPrice - tpDistance).toFixed(decimals));
+  const riskRewardRatio = slDistance > 0 ? Number((tpDistance / slDistance).toFixed(2)) : 2.0;
 
   const algorithmicRecommendation: AlgorithmicRecommendation = {
     action: recAction,
@@ -897,12 +1116,24 @@ export function evaluateMarketDecision(
     targetEntry,
     stopLossSuggest,
     takeProfitSuggest,
-    keyDrivers: [
-      `Tendance Majeure (200 Chandelles 1H EMA/SMA): ${trendStatus}`,
-      `Corrélation DXY (${macroCorrelations.dxyPrice}): ${macroCorrelations.dxyCorrelationLabel}`,
-      `Momentum (${momentumScore}/100): ${momentumLabel}`,
-      `Indices de Sentiment (${fearGreedIndex}/100): ${fearGreedLabel}`,
-    ],
+    atr14: Number(effectiveAtr.toFixed(decimals)),
+    atrIsEstimated,
+    riskRewardRatio,
+    keyDrivers: isFr
+      ? [
+          `Tendance Majeure (200 Chandelles 1H EMA/SMA): ${trendStatus}`,
+          `Volatilité ATR(14): ${effectiveAtr.toFixed(decimals)} (${atrIsEstimated ? 'estimé' : 'calculé sur bougies'})`,
+          `Corrélation DXY (${macroCorrelations.dxyPrice}): ${macroCorrelations.dxyCorrelationLabel}`,
+          `Momentum (${momentumScore}/100): ${momentumLabel}`,
+          `Sentiment (${fearGreedIndex}/100): ${fearGreedLabel}`,
+        ]
+      : [
+          `Major Trend (200 H1 Candles EMA/SMA): ${trendStatus}`,
+          `ATR(14) Volatility: ${effectiveAtr.toFixed(decimals)} (${atrIsEstimated ? 'estimated' : 'candle-based'})`,
+          `DXY Correlation (${macroCorrelations.dxyPrice}): ${macroCorrelations.dxyCorrelationLabel}`,
+          `Momentum (${momentumScore}/100): ${momentumLabel}`,
+          `Sentiment (${fearGreedIndex}/100): ${fearGreedLabel}`,
+        ],
   };
 
   return {

@@ -1154,3 +1154,63 @@ export async function sendTestNotification(language: 'fr' | 'en' = 'fr'): Promis
 
   return false;
 }
+
+export async function sendPriceAlertNotification(
+  symbol: string,
+  condition: 'above' | 'below',
+  targetPrice: number,
+  currentPrice: number,
+  language: 'fr' | 'en' = 'fr'
+): Promise<boolean> {
+  const isFr = language !== 'en';
+  const dirLabel =
+    condition === 'above'
+      ? isFr
+        ? 'a franchi à la hausse'
+        : 'crossed above'
+      : isFr
+      ? 'a franchi à la baisse'
+      : 'crossed below';
+  const title = isFr ? `🎯 Alerte prix — ${symbol}` : `🎯 Price alert — ${symbol}`;
+  const body = isFr
+    ? `${symbol} ${dirLabel} ${targetPrice} (cours actuel : ${currentPrice}).`
+    : `${symbol} ${dirLabel} ${targetPrice} (live price: ${currentPrice}).`;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureNotificationChannels();
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: Math.floor(Date.now() % 2_000_000_000),
+            title,
+            body,
+            smallIcon: NOTIF_SMALL_ICON,
+            largeIcon: NOTIF_LARGE_ICON,
+            iconColor: NOTIF_ICON_COLOR,
+            channelId: CHANNEL_MACRO_ID,
+            group: GROUP_SYSTEM,
+            threadIdentifier: GROUP_SYSTEM,
+            autoCancel: true,
+            schedule: { at: new Date(Date.now() + 200) },
+            extra: { type: 'price_alert', symbol },
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification(title, { body, icon: WEB_NOTIF_ICON });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}

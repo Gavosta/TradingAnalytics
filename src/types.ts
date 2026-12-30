@@ -104,9 +104,30 @@ export interface GeopoliticalFactor {
   description: string;
 }
 
+export interface FearGreedLiveData {
+  value: number; // 0 to 100
+  classification: string;
+  updatedAt?: string;
+  source: string;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  name: string;
+  condition: 'above' | 'below';
+  targetPrice: number;
+  createdAt: string;
+  triggered: boolean;
+  triggeredAt?: string;
+  triggeredPrice?: number;
+}
+
 export interface MarketSentimentData {
   fearGreedIndex: number; // 0 to 100
   fearGreedLabel: string;
+  fearGreedSource?: 'live' | 'estimated';
+  fearGreedSourceName?: string;
   longShortRatio: number; // e.g. 1.75
   retailBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   institutionalBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
@@ -173,6 +194,9 @@ export interface AlgorithmicRecommendation {
   targetEntry: number;
   stopLossSuggest: number;
   takeProfitSuggest: number;
+  atr14?: number;
+  atrIsEstimated?: boolean;
+  riskRewardRatio?: number;
   keyDrivers: string[];
 }
 

@@ -123,23 +123,23 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Center & Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Option Langue / Language Selector (Desktop inline, Mobile compact toggle) */}
-            <div className="hidden md:flex items-center gap-1 bg-slate-950 border border-indigo-500/40 px-2 py-1 rounded-lg text-xs font-semibold text-indigo-300 shadow-sm hover:border-indigo-400 transition-colors">
-              <span className="text-slate-300 text-[11px] font-semibold">{t('language', 'Langue')}:</span>
+            <div className="hidden md:flex items-center bg-slate-950 border border-slate-800 px-2 py-1 rounded-lg text-xs font-medium text-slate-300 hover:border-slate-700 transition-colors min-h-[36px]">
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as Language)}
-                className="bg-slate-900 border border-slate-700 text-indigo-200 font-bold rounded px-1.5 py-0.5 focus:outline-none focus:border-indigo-400 cursor-pointer text-xs"
+                className="bg-transparent text-slate-200 font-semibold focus:outline-none cursor-pointer text-xs pr-1"
                 title="Changer la langue de l'application (Français / English)"
+                aria-label={t('language', 'Langue')}
               >
-                <option value="fr">FR 🇫🇷</option>
-                <option value="en">EN 🇬🇧</option>
+                <option value="fr" className="bg-slate-900 text-slate-100">FR</option>
+                <option value="en" className="bg-slate-900 text-slate-100">EN</option>
               </select>
             </div>
 
             <button
               type="button"
               onClick={() => setLanguage(language === 'fr' ? 'en' : 'fr')}
-              className="md:hidden flex items-center justify-center gap-1 bg-slate-900 border border-indigo-500/40 px-2 py-1.5 rounded-lg text-[11px] font-bold text-indigo-200 min-h-[36px]"
+              className="md:hidden flex items-center justify-center bg-slate-950 border border-slate-800 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-200 min-h-[36px] whitespace-nowrap shrink-0"
               title={language === 'fr' ? 'Switch to English' : 'Passer en Français'}
             >
               <span>{language === 'fr' ? 'FR' : 'EN'}</span>
@@ -151,14 +151,14 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={onRefreshAll}
                 disabled={isRefreshingAll}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 text-xs font-bold transition-all shadow-sm min-h-[36px] disabled:opacity-60"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-800 hover:border-slate-600 text-slate-100 text-xs font-semibold transition-colors min-h-[36px] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
                 title={
                   language === 'fr'
                     ? 'Actualiser immédiatement tous les cours, graphiques, devises, actus et calendrier macro'
                     : 'Refresh all live market quotes, charts, FX rates, news, and macro calendar'
                 }
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-cyan-300 shrink-0 ${isRefreshingAll ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 shrink-0 ${isRefreshingAll ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">
                   {isRefreshingAll
                     ? (language === 'fr' ? 'Actualisation...' : 'Refreshing...')
@@ -172,10 +172,10 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onOpenDailyMindset}
-                className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-bold transition-all min-h-[36px] min-w-[36px] cursor-pointer ${
+                className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-medium transition-colors min-h-[36px] min-w-[36px] cursor-pointer ${
                   hasUnreadDailyMindset
-                    ? 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
-                    : 'border-amber-500/35 bg-amber-500/10 text-amber-300/90 hover:bg-amber-500/20 hover:text-amber-200'
+                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-amber-300 hover:border-slate-700'
                 }`}
                 title={
                   hasUnreadDailyMindset
@@ -188,25 +188,11 @@ export const Header: React.FC<HeaderProps> = ({
                 }
                 aria-label={language === 'fr' ? 'Pensée de Riche du jour' : 'Daily wealth mindset'}
               >
-                {hasUnreadDailyMindset && (
-                  <span
-                    className="absolute inset-0 rounded-lg bg-amber-400/20 animate-pulse pointer-events-none"
-                    aria-hidden="true"
-                  />
-                )}
                 <Lightbulb
-                  className={`relative w-4 h-4 shrink-0 transition-transform ${
-                    hasUnreadDailyMindset
-                      ? 'text-amber-200 fill-amber-300/60 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]'
-                      : 'text-amber-300/90 fill-amber-400/20'
+                  className={`w-4 h-4 shrink-0 ${
+                    hasUnreadDailyMindset ? 'text-amber-300 fill-amber-400/25' : ''
                   }`}
                 />
-                {hasUnreadDailyMindset && (
-                  <span className="w-2 h-2 rounded-full bg-amber-300 ring-2 ring-slate-900 animate-ping absolute -top-0.5 -right-0.5 pointer-events-none" />
-                )}
-                {hasUnreadDailyMindset && (
-                  <span className="w-2 h-2 rounded-full bg-amber-300 ring-2 ring-slate-900 absolute -top-0.5 -right-0.5 pointer-events-none" />
-                )}
               </button>
             )}
 
@@ -215,10 +201,10 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-bold transition-all min-h-[36px] min-w-[36px] ${
+                className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-medium transition-colors min-h-[36px] min-w-[36px] cursor-pointer ${
                   notificationsEnabled
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-500'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-100 hover:border-slate-700'
                 }`}
                 title={
                   language === 'fr'
@@ -227,10 +213,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }
                 aria-label={language === 'fr' ? 'Notifications' : 'Notifications'}
               >
-                <Bell className="w-3.5 h-3.5 shrink-0" />
-                {notificationsEnabled && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute top-1.5 right-1.5" />
-                )}
+                <Bell className="w-4 h-4 shrink-0" />
               </button>
             )}
 
@@ -241,10 +224,10 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={onOpenUpdateModal}
                 className={`relative flex items-center justify-center gap-1.5 p-2 ${
                   hasAppUpdate ? 'sm:px-2.5' : ''
-                } rounded-lg border text-xs font-bold transition-all min-h-[36px] min-w-[36px] cursor-pointer ${
+                } rounded-lg border text-xs font-medium transition-colors min-h-[36px] min-w-[36px] cursor-pointer whitespace-nowrap shrink-0 ${
                   hasAppUpdate
-                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-500'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-100 hover:border-slate-700'
                 }`}
                 title={
                   hasAppUpdate
@@ -257,14 +240,11 @@ export const Header: React.FC<HeaderProps> = ({
                 }
                 aria-label={language === 'fr' ? 'Mises à jour' : 'Updates'}
               >
-                <Download className="w-3.5 h-3.5 shrink-0" />
+                <Download className="w-4 h-4 shrink-0" />
                 {hasAppUpdate && (
-                  <>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse absolute -top-0.5 -right-0.5" />
-                    <span className="hidden sm:inline font-mono text-[11px]">
-                      {latestAppTag || (language === 'fr' ? 'MÀJ' : 'Update')}
-                    </span>
-                  </>
+                  <span className="hidden sm:inline font-mono text-[11px]">
+                    {latestAppTag || (language === 'fr' ? 'MÀJ' : 'Update')}
+                  </span>
                 )}
               </button>
             )}
@@ -277,12 +257,12 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onOpenDriveBackup || onOpenAuthModal}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-bold transition-all shadow-md min-h-[36px] ${
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors min-h-[36px] whitespace-nowrap shrink-0 cursor-pointer ${
                   driveConnected
                     ? driveStatus === 'error'
-                      ? 'bg-rose-500/15 text-rose-200 border-rose-500/40 hover:bg-rose-500/25'
-                      : 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40 hover:bg-emerald-500/25'
-                    : 'bg-amber-500/15 text-amber-200 border-amber-500/40 hover:bg-amber-500/25'
+                      ? 'bg-rose-500/10 text-rose-300 border-rose-500/40 hover:bg-rose-500/20'
+                      : 'bg-slate-950 text-slate-200 border-slate-800 hover:border-slate-700'
+                    : 'bg-amber-500/10 text-amber-300 border-amber-500/40 hover:bg-amber-500/20'
                 }`}
                 title={
                   driveConnected
@@ -299,22 +279,17 @@ export const Header: React.FC<HeaderProps> = ({
                 }
               >
                 {driveStatus === 'saving' || driveStatus === 'restoring' || syncStatus === 'syncing' ? (
-                  <RefreshCw className="w-3.5 h-3.5 text-emerald-300 animate-spin shrink-0" />
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" />
                 ) : (
-                  <div className="relative shrink-0 flex items-center">
-                    <HardDrive
-                      className={`w-3.5 h-3.5 ${
-                        driveConnected
-                          ? driveStatus === 'error'
-                            ? 'text-rose-400'
-                            : 'text-emerald-400'
-                          : 'text-amber-400'
-                      }`}
-                    />
-                    {driveConnected && driveStatus !== 'error' && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5" />
-                    )}
-                  </div>
+                  <HardDrive
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      driveConnected
+                        ? driveStatus === 'error'
+                          ? 'text-rose-400'
+                          : 'text-emerald-400'
+                        : 'text-amber-400'
+                    }`}
+                  />
                 )}
                 <span className="hidden sm:inline max-w-[130px] truncate">
                   {driveStatus === 'saving'

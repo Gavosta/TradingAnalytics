@@ -89,193 +89,201 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
   };
 
   const getPillarColor = (score: number) => {
-    if (score >= 60) return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
-    if (score <= 40) return 'text-rose-400 bg-rose-500/10 border-rose-500/30';
-    return 'text-amber-400 bg-amber-500/10 border-amber-500/30';
+    if (score >= 60) return 'text-emerald-400';
+    if (score <= 40) return 'text-rose-400';
+    return 'text-amber-400';
   };
 
   return (
-    <div className="glass-panel rounded-2xl p-3.5 sm:p-6 shadow-2xl space-y-4 sm:space-y-6 border border-slate-800/80 relative z-0">
-      {/* Header with Refresh Button & Live Sync */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <h2 className="text-lg sm:text-xl font-bold text-slate-100 tracking-tight">
-          Confluence
-        </h2>
+    <div className="bg-slate-900 rounded-2xl p-4 sm:p-6 space-y-5 border border-slate-800 relative z-0">
+      {/* Header with Active Asset Context & Refresh Button */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+        <div className="flex items-baseline gap-2.5 min-w-0">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-100 tracking-tight whitespace-nowrap">
+            Confluence
+          </h2>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className="font-mono text-sm font-semibold text-cyan-400 truncate">
+            {asset.symbol}
+          </span>
+        </div>
 
-        {/* Refresh & Sync Button */}
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-          <div className="text-right hidden sm:block font-mono text-[11px]">
-            <div className="text-emerald-400 font-bold flex items-center gap-1 justify-end">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{t('decision.realTimeSync', 'Synchro Temps Réel')}</span>
-            </div>
-            <div className="text-slate-400 text-[10px]">{lastSyncTime}</div>
-          </div>
+        {/* Refresh Button & Quiet Timestamp */}
+        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+          <span className="hidden sm:inline font-mono text-[11px] text-slate-400 tabular-nums">
+            {t('decision.realTimeSync', 'Mis à jour')} · {lastSyncTime}
+          </span>
 
           <button
             onClick={handleManualRefresh}
             disabled={isRefreshing}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs rounded-xl shadow-lg border border-emerald-400/30 transition-all hover:scale-[1.02] active:scale-[0.98]"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700/90 text-slate-100 font-semibold text-xs rounded-lg border border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             title={t('decision.optimizeBtnTooltip', 'Optimiser et actualiser immédiatement l\'Assistant de Décision')}
           >
-            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>{t('decision.optimizeBtn', 'Optimiser & Actualiser')}</span>
+            <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{t('decision.optimizeBtn', 'Actualiser l’analyse')}</span>
           </button>
         </div>
       </div>
 
-      {/* 4 Pillars Breakdown Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-        <div className={`p-2 sm:p-2.5 rounded-lg border flex flex-col items-center text-center min-w-0 ${getPillarColor(decision.technicalScore)}`}>
-          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide">
-            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t('decision.pillarTechnical', 'Technique (35%)')}</span>
+      {/* Primary Score & Signal Verdict Row (Headline First) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center pb-5 border-b border-slate-800">
+        <div className="md:col-span-5 flex flex-col gap-2">
+          <div className="text-xs text-slate-400 font-medium">
+            {t('decision.globalConfluenceScore', 'Score global Confluence')}
           </div>
-          <span className="text-lg sm:text-xl font-extrabold font-mono mt-0.5 tabular-nums">{decision.technicalScore}<span className="text-xs font-normal opacity-70">/100</span></span>
-        </div>
-
-        <div className={`p-2 sm:p-2.5 rounded-lg border flex flex-col items-center text-center min-w-0 ${getPillarColor(decision.geopoliticalScore)}`}>
-          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide">
-            <Globe className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t('decision.pillarGeo', 'Géopolitique (25%)')}</span>
-          </div>
-          <span className="text-lg sm:text-xl font-extrabold font-mono mt-0.5 tabular-nums">{decision.geopoliticalScore}<span className="text-xs font-normal opacity-70">/100</span></span>
-        </div>
-
-        <div className={`p-2 sm:p-2.5 rounded-lg border flex flex-col items-center text-center min-w-0 ${getPillarColor(decision.sentimentScore)}`}>
-          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide">
-            <PieChart className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t('decision.pillarSentiment', 'Sentiment (20%)')}</span>
-          </div>
-          <span className="text-lg sm:text-xl font-extrabold font-mono mt-0.5 tabular-nums">{decision.sentimentScore}<span className="text-xs font-normal opacity-70">/100</span></span>
-        </div>
-
-        <div className={`p-2 sm:p-2.5 rounded-lg border flex flex-col items-center text-center min-w-0 ${getPillarColor(decision.macroCalendarScore)}`}>
-          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide">
-            <Calendar className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t('decision.pillarMacro', 'Macro (20%)')}</span>
-          </div>
-          <span className="text-lg sm:text-xl font-extrabold font-mono mt-0.5 tabular-nums">{decision.macroCalendarScore}<span className="text-xs font-normal opacity-70">/100</span></span>
-        </div>
-      </div>
-
-      {/* Main Score & Signal Verdict Box */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-950 p-4 rounded-xl border border-slate-800">
-        {/* Score Dial / Bar */}
-        <div className="flex flex-col items-center justify-center p-2 text-center border-b md:border-b-0 md:border-r border-slate-800">
-          <div className="text-xs text-slate-400 uppercase font-semibold mb-1">
-            {t('decision.globalConfluenceScore', 'Score Global Confluence')}
-          </div>
-          <div className="relative flex items-center justify-center my-2">
-            <span className="text-4xl font-extrabold font-mono text-slate-100 tracking-tight">
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-4xl font-extrabold font-mono text-slate-100 tracking-tight tabular-nums">
               {decision.totalScore}
             </span>
-            <span className="text-xs text-slate-400 font-bold ml-1">/100</span>
+            <span className="text-sm text-slate-500 font-mono tabular-nums">/100</span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-xs text-slate-400 font-mono tabular-nums">
+              {t('decision.conviction', 'Conviction')} <strong className="text-slate-200">{decision.confidence}%</strong>
+            </span>
           </div>
-
-          {/* Progress Bar */}
-          <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden mt-1">
+          {/* Clean Slim Progress Bar */}
+          <div className="w-full max-w-sm bg-slate-800 h-1.5 rounded-full overflow-hidden">
             <div
-              className={`h-full transition-all duration-500 ${
+              className={`h-full transition-all duration-300 ${
                 decision.totalScore >= 60
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                  ? 'bg-emerald-500'
                   : decision.totalScore <= 40
-                  ? 'bg-gradient-to-r from-rose-600 to-rose-400'
+                  ? 'bg-rose-500'
                   : 'bg-amber-400'
               }`}
               style={{ width: `${decision.totalScore}%` }}
             />
           </div>
-          <span className="text-[11px] text-slate-400 font-mono mt-1">
-            {t('decision.conviction', 'Conviction :')} <strong className="text-slate-200">{decision.confidence}%</strong>
-          </span>
         </div>
 
-        {/* Signal Verdict */}
-        <div className="flex flex-col justify-center items-center md:items-start p-2 space-y-2">
-          <div className="text-xs text-slate-400 uppercase font-semibold">
-            {t('decision.algoRecommendation', 'Recommandation Algorithmique')}
+        <div className="md:col-span-3 flex flex-col gap-1.5 md:border-l md:border-slate-800 md:pl-5">
+          <div className="text-xs text-slate-400 font-medium">
+            {t('decision.algoRecommendation', 'Signal algorithmique')}
           </div>
           <div
-            className={`px-4 py-2 rounded-lg border text-base font-extrabold tracking-wide uppercase inline-flex items-center gap-2 ${getBadgeStyle()}`}
+            className={`px-3.5 py-1.5 rounded-lg border text-sm font-bold tracking-wide uppercase inline-flex items-center self-start whitespace-nowrap ${getBadgeStyle()}`}
           >
             {decision.signalLabel}
           </div>
         </div>
+
+        {/* 4 Pillars Compact Metrics Grid */}
+        <div className="md:col-span-4 grid grid-cols-2 gap-x-4 gap-y-3 md:border-l md:border-slate-800 md:pl-5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
+              <TrendingUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">{t('decision.pillarTechnical', 'Technique (35%)')}</span>
+            </div>
+            <div className={`text-lg font-bold font-mono tabular-nums ${getPillarColor(decision.technicalScore)}`}>
+              {decision.technicalScore}<span className="text-xs font-normal text-slate-500">/100</span>
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
+              <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">{t('decision.pillarGeo', 'Géopolitique (25%)')}</span>
+            </div>
+            <div className={`text-lg font-bold font-mono tabular-nums ${getPillarColor(decision.geopoliticalScore)}`}>
+              {decision.geopoliticalScore}<span className="text-xs font-normal text-slate-500">/100</span>
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
+              <PieChart className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">{t('decision.pillarSentiment', 'Sentiment (20%)')}</span>
+            </div>
+            <div className={`text-lg font-bold font-mono tabular-nums ${getPillarColor(decision.sentimentScore)}`}>
+              {decision.sentimentScore}<span className="text-xs font-normal text-slate-500">/100</span>
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
+              <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">{t('decision.pillarMacro', 'Macro (20%)')}</span>
+            </div>
+            <div className={`text-lg font-bold font-mono tabular-nums ${getPillarColor(decision.macroCalendarScore)}`}>
+              {decision.macroCalendarScore}<span className="text-xs font-normal text-slate-500">/100</span>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Tabs Navigation */}
-      <div className="flex items-center gap-1 border-b border-slate-800 pb-2 overflow-x-auto no-scrollbar">
+      {/* Unified Underline Sub-Navigation Tabs */}
+      <div className="flex items-center gap-1 border-b border-slate-800 overflow-x-auto no-scrollbar">
         <button
           onClick={() => setActiveTab('checklist')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'checklist'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-              : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-slate-750'
+              ? 'text-slate-100 font-semibold border-cyan-400'
+              : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-700'
           }`}
         >
-          <Target className="w-3.5 h-3.5" />
+          <Target className={`w-3.5 h-3.5 ${activeTab === 'checklist' ? 'text-cyan-400' : 'text-slate-500'}`} />
           <span>{t('decision.tabChecklist', 'Checklist')} ({decision.checklist.filter((i) => i.status === 'VALIDE').length}/{decision.checklist.length})</span>
         </button>
 
         <button
           onClick={() => setActiveTab('sessions')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'sessions'
-              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-              : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-slate-750'
+              ? 'text-slate-100 font-semibold border-cyan-400'
+              : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-700'
           }`}
         >
-          <Globe className="w-3.5 h-3.5 text-cyan-400" />
-          <span>{t('decision.tabSessions', 'Séances & Volatilité (NY, London, Tokyo, Sydney)')}</span>
+          <Globe className={`w-3.5 h-3.5 ${activeTab === 'sessions' ? 'text-cyan-400' : 'text-slate-500'}`} />
+          <span>{t('decision.tabSessions', 'Séances & Volatilité')}</span>
         </button>
 
         <button
           onClick={() => setActiveTab('geo_oil')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'geo_oil'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-              : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-slate-750'
+              ? 'text-slate-100 font-semibold border-cyan-400'
+              : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-700'
           }`}
         >
-          <Flame className="w-3.5 h-3.5 text-amber-400" />
-          <span>{t('decision.tabGeoOil', 'Géopolitique, Pétrole & Banques Centrales')}</span>
+          <Flame className={`w-3.5 h-3.5 ${activeTab === 'geo_oil' ? 'text-cyan-400' : 'text-slate-500'}`} />
+          <span>{t('decision.tabGeoOil', 'Géopolitique & Pétrole')}</span>
         </button>
 
         <button
           onClick={() => setActiveTab('counter_intuitive')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'counter_intuitive'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-              : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-slate-750'
+              ? 'text-slate-100 font-semibold border-cyan-400'
+              : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-700'
           }`}
         >
-          <Zap className="w-3.5 h-3.5 text-cyan-400" />
+          <Zap className={`w-3.5 h-3.5 ${activeTab === 'counter_intuitive' ? 'text-cyan-400' : 'text-slate-500'}`} />
           <span>{t('decision.tabCounterIntuitive', 'Réactions Contre-Intuitives')}</span>
         </button>
 
         <button
           onClick={() => setActiveTab('sentiment')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'sentiment'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-              : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-slate-750'
+              ? 'text-slate-100 font-semibold border-cyan-400'
+              : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-700'
           }`}
         >
-          <PieChart className="w-3.5 h-3.5" />
-          <span>{t('decision.tabSentiment', 'Indice de Sentiment')}</span>
+          <PieChart className={`w-3.5 h-3.5 ${activeTab === 'sentiment' ? 'text-cyan-400' : 'text-slate-500'}`} />
+          <span>{t('decision.tabSentiment', 'Sentiment')}</span>
         </button>
 
         <button
           onClick={() => setActiveTab('calendar_fomc')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'calendar_fomc'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-              : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 border border-slate-750'
+              ? 'text-slate-100 font-semibold border-cyan-400'
+              : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-700'
           }`}
         >
-          <Calendar className="w-3.5 h-3.5" />
-          <span>{t('decision.tabCalendar', 'FED, CPI, NFP & FOMC')}</span>
+          <Calendar className={`w-3.5 h-3.5 ${activeTab === 'calendar_fomc' ? 'text-cyan-400' : 'text-slate-500'}`} />
+          <span>{t('decision.tabCalendar', 'FED, CPI & FOMC')}</span>
         </button>
       </div>
 

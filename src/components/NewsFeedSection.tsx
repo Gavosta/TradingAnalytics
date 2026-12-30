@@ -1062,8 +1062,15 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredNewsList.map((rawItem) => {
+        (() => {
+          const withImages = filteredNewsList.filter((item) =>
+            Boolean(item.banner_image && !failedImages[item.banner_image])
+          );
+          const withoutImages = filteredNewsList.filter(
+            (item) => !item.banner_image || failedImages[item.banner_image]
+          );
+
+          const renderCard = (rawItem: NewsItem, showCover: boolean) => {
             const item = translateNewsItem(rawItem, language as 'fr' | 'en');
             const isBullish =
               item.overall_sentiment_label.includes('Bullish') ||
@@ -1077,21 +1084,18 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               language === 'en' ? 'en' : 'fr'
             );
 
-            const hasValidImage = Boolean(item.banner_image && !failedImages[item.banner_image]);
-
             return (
               <article
                 key={item.id}
-                className="bg-slate-900 border border-slate-800 hover:border-cyan-500/40 rounded-xl shadow-lg transition-all flex flex-col justify-between overflow-hidden group min-w-0"
+                className="bg-slate-900 border border-slate-800 hover:border-slate-600 rounded-xl transition-colors flex flex-col h-full overflow-hidden group min-w-0"
               >
-                <div className="flex flex-col min-w-0">
-                  {/* Real Article Thumbnail Photo */}
-                  {hasValidImage && item.banner_image && (
+                <div className="flex flex-col flex-1 min-w-0">
+                  {showCover && item.banner_image && (
                     <a
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block relative w-full aspect-[16/9] bg-slate-950 overflow-hidden border-b border-slate-800/80"
+                      className="block relative w-full aspect-[16/9] bg-slate-950 overflow-hidden border-b border-slate-800 shrink-0"
                     >
                       <img
                         src={item.banner_image}
@@ -1109,23 +1113,23 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                     </a>
                   )}
 
-                  <div className="p-4 pb-3 space-y-2.5 min-w-0">
+                  <div className="p-4 flex-1 flex flex-col gap-2 min-w-0">
                     {/* Clean Unboxed Metadata Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                        <span className="font-semibold text-slate-300">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                      <div className="flex items-center gap-1.5 min-w-0 truncate">
+                        <span className="font-semibold text-slate-300 truncate">
                           {item.source || 'News'}
                         </span>
                         {relativeDisplay && (
                           <>
-                            <span aria-hidden="true" className="text-slate-600">·</span>
-                            <span className="tabular-nums">{relativeDisplay}</span>
+                            <span aria-hidden="true" className="text-slate-600 shrink-0">·</span>
+                            <span className="tabular-nums shrink-0">{relativeDisplay}</span>
                           </>
                         )}
-                        {timeDisplay && (
+                        {!showCover && timeDisplay && (
                           <>
-                            <span aria-hidden="true" className="text-slate-600 hidden sm:inline">·</span>
-                            <span className="hidden sm:inline tabular-nums text-slate-500">
+                            <span aria-hidden="true" className="text-slate-600 hidden sm:inline shrink-0">·</span>
+                            <span className="hidden sm:inline tabular-nums text-slate-500 shrink-0">
                               {dateDisplay} {language === 'fr' ? 'à' : 'at'} {timeDisplay}
                             </span>
                           </>
@@ -1133,12 +1137,12 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                       </div>
 
                       <span
-                        className={`text-[11px] font-medium flex items-center gap-1 shrink-0 ${
+                        className={`text-[11px] font-medium flex items-center gap-1 shrink-0 whitespace-nowrap ${
                           isBullish
                             ? 'text-emerald-400'
                             : isBearish
                             ? 'text-rose-400'
-                            : 'text-slate-400'
+                            : 'text-slate-500'
                         }`}
                       >
                         {isBullish ? (
@@ -1157,24 +1161,27 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                       rel="noopener noreferrer"
                       className="block"
                     >
-                      <h3 className="font-semibold text-slate-100 text-[15px] sm:text-base group-hover:text-cyan-400 transition-colors leading-snug break-words">
+                      <h3 className={`font-semibold text-slate-100 group-hover:text-cyan-400 transition-colors leading-snug break-words ${showCover ? 'text-[15px] line-clamp-2' : 'text-[14px] sm:text-[15px]'}`}>
                         {item.title}
                       </h3>
                     </a>
 
                     {/* Summary */}
-                    <p className="text-[13px] text-slate-300/90 line-clamp-2 leading-relaxed break-words">
-                      {item.summary}
-                    </p>
+                    {item.summary && (
+                      <p className="text-[13px] text-slate-400 line-clamp-2 leading-relaxed break-words">
+                        {item.summary}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                {/* Footer Badges & External Link */}
-                <div className="px-3 sm:px-4 pb-3 sm:pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between text-[11px] gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                {/* Aligned Footer Row */}
+                <div className="px-4 py-2.5 mt-auto border-t border-slate-800/80 flex items-center justify-between text-[11px] gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
                     {item.ticker_sentiment &&
                       item.ticker_sentiment.slice(0, 4).map((ts) => {
                         const isFiltered = searchQuery.toUpperCase() === ts.ticker.toUpperCase();
+                        const isWatched = selectedTickers.includes(ts.ticker.toUpperCase());
                         return (
                           <button
                             key={ts.ticker}
@@ -1182,12 +1189,12 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                               setSearchQuery(ts.ticker);
                               setActiveCategoryFilter('TOUT');
                             }}
-                            className={`font-mono text-[10px] px-1.5 py-0.5 rounded border transition-colors ${
+                            className={`font-mono text-[11px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               isFiltered
-                                ? 'bg-cyan-500/30 border-cyan-400 text-cyan-200 font-bold'
-                                : selectedTickers.includes(ts.ticker.toUpperCase())
-                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-bold hover:border-emerald-300'
-                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-cyan-300 hover:border-cyan-500/40'
+                                ? 'text-cyan-300 font-bold underline underline-offset-2'
+                                : isWatched
+                                ? 'text-emerald-400 font-semibold hover:text-emerald-300'
+                                : 'text-slate-400 hover:text-cyan-300'
                             }`}
                             title={
                               language === 'fr'
@@ -1205,16 +1212,52 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                     href={item.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300 font-semibold text-xs transition-colors shrink-0"
+                    className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300 font-medium text-xs transition-colors shrink-0 whitespace-nowrap"
                   >
-                    <span>{language === 'fr' ? "Lire la suite" : "Read more"}</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{language === 'fr' ? 'Lire' : 'Read'}</span>
+                    <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
               </article>
             );
-          })}
-        </div>
+          };
+
+          return (
+            <div className="space-y-6">
+              {withImages.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <h3 className="font-semibold text-slate-200 text-sm">
+                      {language === 'fr' ? 'À la une' : 'Featured Stories'}
+                    </h3>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{withImages.length}</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+                    {withImages.map((item) => renderCard(item, true))}
+                  </div>
+                </section>
+              )}
+
+              {withoutImages.length > 0 && (
+                <section className="space-y-3">
+                  {withImages.length > 0 && (
+                    <div className="flex items-center gap-2 text-xs text-slate-400 pt-1">
+                      <h3 className="font-semibold text-slate-200 text-sm">
+                        {language === 'fr' ? 'Fil d’actualités' : 'Live Wire'}
+                      </h3>
+                      <span className="text-slate-600" aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">{withoutImages.length}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                    {withoutImages.map((item) => renderCard(item, false))}
+                  </div>
+                </section>
+              )}
+            </div>
+          );
+        })()
       )}
     </div>
   );

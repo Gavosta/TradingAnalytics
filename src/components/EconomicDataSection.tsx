@@ -801,38 +801,38 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
               <button
                 onClick={() => toggleImpact('FORT')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold border transition-all ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   selectedImpacts.includes('FORT')
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/50'
-                    : 'bg-slate-950 text-slate-500 border-slate-800 opacity-60'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                    : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
                 }`}
               >
-                {selectedImpacts.includes('FORT') && <Check className="w-3 h-3 stroke-[3]" />}
-                <span>🔴 {language === 'fr' ? 'Fort' : 'High'}</span>
+                {selectedImpacts.includes('FORT') && <Check className="w-3 h-3 stroke-[2.5]" />}
+                <span>{language === 'fr' ? 'Fort' : 'High'}</span>
               </button>
 
               <button
                 onClick={() => toggleImpact('MOYEN')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold border transition-all ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   selectedImpacts.includes('MOYEN')
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                    : 'bg-slate-950 text-slate-500 border-slate-800 opacity-60'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
                 }`}
               >
-                {selectedImpacts.includes('MOYEN') && <Check className="w-3 h-3 stroke-[3]" />}
-                <span>🟠 {language === 'fr' ? 'Moyen' : 'Medium'}</span>
+                {selectedImpacts.includes('MOYEN') && <Check className="w-3 h-3 stroke-[2.5]" />}
+                <span>{language === 'fr' ? 'Moyen' : 'Medium'}</span>
               </button>
 
               <button
                 onClick={() => toggleImpact('FAIBLE')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold border transition-all ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   selectedImpacts.includes('FAIBLE')
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                    : 'bg-slate-950 text-slate-500 border-slate-800 opacity-60'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
                 }`}
               >
-                {selectedImpacts.includes('FAIBLE') && <Check className="w-3 h-3 stroke-[3]" />}
-                <span>🟢 {language === 'fr' ? 'Faible' : 'Low'}</span>
+                {selectedImpacts.includes('FAIBLE') && <Check className="w-3 h-3 stroke-[2.5]" />}
+                <span>{language === 'fr' ? 'Faible' : 'Low'}</span>
               </button>
             </div>
           </div>

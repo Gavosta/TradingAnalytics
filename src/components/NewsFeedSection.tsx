@@ -420,6 +420,114 @@ function itemMatchesSearchQuery(item: NewsItem, query: string): boolean {
   return false;
 }
 
+const FAVORITE_CANONICAL_MAP: Record<string, string[]> = {
+  GOLD: ['GOLD', 'XAU', 'XAUUSD'],
+  XAUUSD: ['GOLD', 'XAU', 'XAUUSD'],
+  XAU: ['GOLD', 'XAU', 'XAUUSD'],
+  SILVER: ['SILVER', 'XAG', 'XAGUSD'],
+  XAGUSD: ['SILVER', 'XAG', 'XAGUSD'],
+  XAG: ['SILVER', 'XAG', 'XAGUSD'],
+  OIL: ['OIL', 'WTI', 'WTIUSD', 'BRENT', 'USOIL', 'UKOIL', 'CRUDE'],
+  WTIUSD: ['OIL', 'WTI', 'WTIUSD', 'BRENT', 'USOIL', 'UKOIL', 'CRUDE'],
+  WTI: ['OIL', 'WTI', 'WTIUSD', 'BRENT'],
+  BRENT: ['OIL', 'BRENT', 'UKOIL'],
+  USDX: ['USDX', 'DXY', 'DX'],
+  DXY: ['USDX', 'DXY', 'DX'],
+  NAS100: ['NAS100', 'NDX', 'NASDAQ'],
+  US500: ['US500', 'SPX', 'SP500'],
+  US30: ['US30', 'DJI', 'DOW'],
+  GER40: ['GER40', 'DAX'],
+  FRA40: ['FRA40', 'CAC40', 'CAC'],
+  CAC40: ['FRA40', 'CAC40', 'CAC'],
+  JPN225: ['JPN225', 'JP225', 'NIKKEI'],
+  JP225: ['JPN225', 'JP225', 'NIKKEI'],
+  BTC: ['BTC', 'BTCUSD', 'BITCOIN'],
+  ETH: ['ETH', 'ETHUSD', 'ETHEREUM'],
+  SOL: ['SOL', 'SOLUSD', 'SOLANA'],
+  XRP: ['XRP', 'XRPUSD', 'RIPPLE'],
+  ADA: ['ADA', 'ADAUSD', 'CARDANO'],
+  DOGE: ['DOGE', 'DOGEUSD', 'DOGECOIN'],
+  BNB: ['BNB', 'BNBUSD'],
+  AVAX: ['AVAX', 'AVAXUSD', 'AVALANCHE'],
+};
+
+const FAVORITE_KEYWORD_MAP: Record<string, string[]> = {
+  GOLD: ['gold', 'xau', 'xauusd', 'cours de l\'or', 'once d\'or', 'métal jaune', 'or spot'],
+  XAUUSD: ['gold', 'xau', 'xauusd', 'cours de l\'or', 'once d\'or', 'métal jaune', 'or spot'],
+  SILVER: ['silver', 'xag', 'xagusd'],
+  XAGUSD: ['silver', 'xag', 'xagusd'],
+  OIL: ['oil', 'crude', 'wti', 'brent', 'pétrole', 'petrole', 'opec', 'opep'],
+  WTIUSD: ['oil', 'crude', 'wti', 'brent', 'pétrole', 'petrole', 'opec', 'opep'],
+  USDX: ['dollar', 'dxy', 'usdx', 'fed', 'fomc', 'powell'],
+  DXY: ['dollar', 'dxy', 'usdx', 'fed', 'fomc', 'powell'],
+  NAS100: ['nasdaq', 'nas100', 'qqq'],
+  US500: ['s&p 500', 's&p500', 'sp500', 'us500'],
+  US30: ['dow jones', 'us30'],
+  GER40: ['dax', 'ger40'],
+  FRA40: ['cac 40', 'cac40', 'fra40'],
+  CAC40: ['cac 40', 'cac40', 'fra40'],
+  BTC: ['bitcoin', 'btc'],
+  ETH: ['ethereum', 'eth'],
+  SOL: ['solana'],
+  NVDA: ['nvidia', 'nvda'],
+  AAPL: ['apple', 'aapl'],
+  TSLA: ['tesla', 'tsla'],
+  MSFT: ['microsoft', 'msft'],
+  GOOGL: ['google', 'alphabet', 'googl'],
+  AMZN: ['amazon', 'amzn'],
+  META: ['meta', 'facebook'],
+  NFLX: ['netflix', 'nflx'],
+  AMD: ['amd'],
+  EURUSD: ['eur/usd', 'eurusd'],
+  GBPUSD: ['gbp/usd', 'gbpusd'],
+  USDJPY: ['usd/jpy', 'usdjpy'],
+  AUDUSD: ['aud/usd', 'audusd'],
+  USDCAD: ['usd/cad', 'usdcad'],
+};
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function itemMatchesFavoriteTickers(item: NewsItem, favorites: string[]): boolean {
+  if (!favorites || favorites.length === 0) return false;
+
+  const itemTickers = new Set(
+    (item.ticker_sentiment || []).map((ts) => ts.ticker.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+  );
+  const fullText = `${item.title} ${item.summary || ''}`.toLowerCase();
+
+  for (const rawFav of favorites) {
+    const cleanFav = rawFav.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!cleanFav) continue;
+
+    // 1. Canonical ticker match (matches the exact highlighted $TICKER tags)
+    const canonicalSet = FAVORITE_CANONICAL_MAP[cleanFav] || [cleanFav];
+    if (canonicalSet.some((c) => itemTickers.has(c))) {
+      return true;
+    }
+
+    // 2. Base symbol match for pairs like BTC/USD -> BTC
+    const baseSym = rawFav.trim().toUpperCase().split('/')[0].replace(/[^A-Z0-9]/g, '');
+    if (baseSym.length >= 3 && itemTickers.has(baseSym)) {
+      return true;
+    }
+
+    // 3. Word-boundary keyword match in title/summary
+    const keywords = FAVORITE_KEYWORD_MAP[cleanFav] || (baseSym.length >= 3 ? [baseSym.toLowerCase()] : []);
+    for (const kw of keywords) {
+      const pattern = kw.length <= 4 && /^[a-z0-9]+$/i.test(kw)
+        ? new RegExp(`\\b${escapeRegExp(kw)}\\b`, 'i')
+        : new RegExp(escapeRegExp(kw), 'i');
+      if (pattern.test(fullText)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   selectedTickers: externalSelectedTickers,
   onUpdateSelectedTickers,
@@ -473,7 +581,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   const [maxAgeFilter, setMaxAgeFilter] = useState<'1h' | '6h' | '24h' | 'all'>('all');
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
-  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try {
@@ -728,9 +835,17 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         const futureA = timeA > nowTick + 60_000;
         const futureB = timeB > nowTick + 60_000;
         if (futureA !== futureB) return futureA ? 1 : -1;
+
+        // Prioritize articles matching watched favorite tickers first
+        if (selectedTickers.length > 0) {
+          const favA = itemMatchesFavoriteTickers(a, selectedTickers);
+          const favB = itemMatchesFavoriteTickers(b, selectedTickers);
+          if (favA !== favB) return favA ? -1 : 1;
+        }
+
         return futureA ? timeA - timeB : timeB - timeA;
       });
-  }, [newsList, activeCategoryFilter, searchQuery, maxAgeFilter, nowTick]);
+  }, [newsList, activeCategoryFilter, searchQuery, maxAgeFilter, nowTick, selectedTickers]);
 
   const clearAllFilters = () => {
     setSearchQuery('');
@@ -1062,14 +1177,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         </div>
       ) : (
         (() => {
-          const withImages = filteredNewsList.filter((item) =>
-            Boolean(item.banner_image && !failedImages[item.banner_image])
-          );
-          const withoutImages = filteredNewsList.filter(
-            (item) => !item.banner_image || failedImages[item.banner_image]
-          );
-
-          const renderCard = (rawItem: NewsItem, showCover: boolean) => {
+          const renderCard = (rawItem: NewsItem) => {
             const item = translateNewsItem(rawItem, language as 'fr' | 'en');
             const isBullish =
               item.overall_sentiment_label.includes('Bullish') ||
@@ -1089,29 +1197,6 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                 className="bg-slate-900 border border-slate-800 hover:border-slate-600 rounded-xl transition-colors flex flex-col h-full overflow-hidden group min-w-0"
               >
                 <div className="flex flex-col flex-1 min-w-0">
-                  {showCover && item.banner_image && (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block relative w-full aspect-[16/9] bg-slate-950 overflow-hidden border-b border-slate-800 shrink-0"
-                    >
-                      <img
-                        src={item.banner_image}
-                        alt={item.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedImages((prev) =>
-                            prev[item.banner_image!] ? prev : { ...prev, [item.banner_image!]: true }
-                          )
-                        }
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    </a>
-                  )}
-
                   <div className="p-4 flex-1 flex flex-col gap-2 min-w-0">
                     {/* Clean Unboxed Metadata Row */}
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
@@ -1125,7 +1210,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                             <span className="tabular-nums shrink-0">{relativeDisplay}</span>
                           </>
                         )}
-                        {!showCover && timeDisplay && (
+                        {timeDisplay && (
                           <>
                             <span aria-hidden="true" className="text-slate-600 hidden sm:inline shrink-0">·</span>
                             <span className="hidden sm:inline tabular-nums text-slate-500 shrink-0">
@@ -1160,7 +1245,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                       rel="noopener noreferrer"
                       className="block"
                     >
-                      <h3 className={`font-semibold text-slate-100 group-hover:text-cyan-400 transition-colors leading-snug break-words ${showCover ? 'text-[15px] line-clamp-2' : 'text-[14px] sm:text-[15px]'}`}>
+                      <h3 className="font-semibold text-slate-100 group-hover:text-cyan-400 transition-colors leading-snug break-words text-[14px] sm:text-[15px]">
                         {item.title}
                       </h3>
                     </a>
@@ -1222,39 +1307,18 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
           };
 
           return (
-            <div className="space-y-6">
-              {withImages.length > 0 && (
-                <section className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
-                    <h3 className="font-semibold text-slate-200 text-sm">
-                      {language === 'fr' ? 'À la une' : 'Featured Stories'}
-                    </h3>
-                    <span className="text-slate-600" aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{withImages.length}</span>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
-                    {withImages.map((item) => renderCard(item, true))}
-                  </div>
-                </section>
-              )}
-
-              {withoutImages.length > 0 && (
-                <section className="space-y-3">
-                  {withImages.length > 0 && (
-                    <div className="flex items-center gap-2 text-xs text-slate-400 pt-1">
-                      <h3 className="font-semibold text-slate-200 text-sm">
-                        {language === 'fr' ? 'Fil d’actualités' : 'Live Wire'}
-                      </h3>
-                      <span className="text-slate-600" aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{withoutImages.length}</span>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
-                    {withoutImages.map((item) => renderCard(item, false))}
-                  </div>
-                </section>
-              )}
-            </div>
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <h3 className="font-semibold text-slate-200 text-sm">
+                  {language === 'fr' ? 'Fil d’actualités' : 'Live Wire'}
+                </h3>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">{filteredNewsList.length}</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                {filteredNewsList.map((item) => renderCard(item))}
+              </div>
+            </section>
           );
         })()
       )}

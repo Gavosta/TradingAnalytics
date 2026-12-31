@@ -277,7 +277,7 @@ export const LotSizeCalculatorModal: React.FC<LotSizeCalculatorModalProps> = ({
       title: `Plan ${direction} sur ${selectedAsset.symbol}`,
       assetSymbol: selectedAsset.symbol,
       assetName: selectedAsset.name,
-      timeframe,
+      timeframe: timeframe as Timeframe,
       direction,
       entryPrice,
       stopLoss: stopLossPrice,

@@ -43,7 +43,14 @@ function isPortAvailable(port) {
 }
 
 async function pickStablePort() {
-  for (const port of PREFERRED_PORTS) {
+  const primaryPort = PREFERRED_PORTS[0];
+  // Wait up to ~5s for the primary port after an update relaunch so the Chromium origin
+  // (http://localhost:43120) — and therefore Firebase Auth, localStorage & IndexedDB — never changes.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (await isPortAvailable(primaryPort)) return primaryPort;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  for (const port of PREFERRED_PORTS.slice(1)) {
     if (await isPortAvailable(port)) return port;
   }
   return new Promise((resolve, reject) => {
@@ -282,6 +289,7 @@ async function createMainWindow(port) {
   });
 
   mainWindow.once('ready-to-show', () => {
+    mainWindow.maximize();
     mainWindow.show();
   });
 

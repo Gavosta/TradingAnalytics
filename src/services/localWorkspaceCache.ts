@@ -4,12 +4,15 @@ const DB_NAME = 'tradinganalytics_workspace_cache_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'snapshots';
 
+export const LOCAL_CACHE_UID = '__local_offline__';
+
 export interface CachedWorkspaceRecord {
   uid: string;
   data: UserSavedData;
   savedAt: string;
   driveModifiedTime?: string;
   driveFileId?: string;
+  hasPendingLocalChanges?: boolean;
 }
 
 function openCacheDb(): Promise<IDBDatabase | null> {

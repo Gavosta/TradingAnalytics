@@ -70,7 +70,7 @@ import {
 import { fetchForexFactoryEvents } from './services/forexFactoryService';
 import { fetchForexFactoryNews } from './services/forexFactoryNewsService';
 import { User } from './services/firebase';
-import { UserSavedData, SyncResult } from './services/userPersistence';
+import { UserSavedData, SyncResult, mergeDriveData } from './services/userPersistence';
 import { GoogleDriveBackupModal, DriveSyncState } from './components/GoogleDriveBackupModal';
 import { GoogleDriveGate, GoogleDriveLoadingScreen } from './components/GoogleDriveGate';
 import {
@@ -84,12 +84,15 @@ import {
   hasMeaningfulWorkspaceData,
   initPersistentDriveAuth,
   loadFromGoogleDrive,
+  loadRememberedGoogleAccount,
+  RememberedGoogleAccount,
   restoreFromGoogleDrive,
   signOutGoogleDrive,
   silentRefreshDriveToken,
 } from './services/googleDriveBackup';
 import {
   clearLocalWorkspaceSnapshot,
+  LOCAL_CACHE_UID,
   loadLocalWorkspaceSnapshot,
   saveLocalWorkspaceSnapshot,
 } from './services/localWorkspaceCache';
@@ -135,6 +138,8 @@ const DEFAULT_INDICATORS: TechnicalIndicatorsConfig = {
   supportResistance: { enabled: true },
   volume: { enabled: true },
 };
+
+const LOCAL_MODE_PREF_KEY = 'trading_app_local_mode_v1';
 
 const DEFAULT_JOURNAL_ENTRIES: TradingJournalEntry[] = [];
 
@@ -234,6 +239,9 @@ export default function App() {
   const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const [isLoadingDriveData, setIsLoadingDriveData] = useState<boolean>(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [rememberedAccount, setRememberedAccount] = useState<RememberedGoogleAccount | null>(() =>
+    loadRememberedGoogleAccount()
+  );
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
@@ -522,17 +530,18 @@ export default function App() {
       }
 
       const key = serialized ?? serializeSyncPayload(payload);
-      const uid = currentUser?.uid || 'gdrive';
+      const uid = currentUser?.uid || LOCAL_CACHE_UID;
       setDriveError(null);
       setSyncError(null);
       setDriveStatus('saving');
       setSyncStatus('syncing');
       void saveLocalWorkspaceSnapshot({
         uid,
-        data: { ...payload, userId: uid },
+        data: { ...payload, userId: uid, updatedAt: new Date().toISOString() },
         savedAt: new Date().toISOString(),
         driveFileId: driveFileInfo?.fileId,
         driveModifiedTime: driveLastBackupAt?.toISOString(),
+        hasPendingLocalChanges: true,
       });
       try {
         const { fileInfo } = await backupToGoogleDrive(
@@ -552,10 +561,11 @@ export default function App() {
         setSyncStatus('synced');
         void saveLocalWorkspaceSnapshot({
           uid,
-          data: { ...payload, userId: uid },
+          data: { ...payload, userId: uid, updatedAt: now.toISOString() },
           savedAt: now.toISOString(),
           driveFileId: fileInfo.fileId,
           driveModifiedTime: fileInfo.modifiedTime,
+          hasPendingLocalChanges: false,
         });
         return true;
       } catch (err: any) {
@@ -580,18 +590,22 @@ export default function App() {
       const payload = buildSyncPayload(overrides);
       const serialized = serializeSyncPayload(payload);
       lastSavedDataRef.current = serialized;
+      const cacheUid = currentUser?.uid || LOCAL_CACHE_UID;
+      const savedAtIso = new Date().toISOString();
 
-      if (currentUser?.uid) {
-        void saveLocalWorkspaceSnapshot({
-          uid: currentUser.uid,
-          data: { ...payload, userId: currentUser.uid },
-          savedAt: new Date().toISOString(),
-          driveFileId: driveFileInfo?.fileId,
-          driveModifiedTime: driveLastBackupAt?.toISOString(),
-        });
+      void saveLocalWorkspaceSnapshot({
+        uid: cacheUid,
+        data: { ...payload, userId: cacheUid, updatedAt: savedAtIso },
+        savedAt: savedAtIso,
+        driveFileId: driveFileInfo?.fileId,
+        driveModifiedTime: driveLastBackupAt?.toISOString(),
+        hasPendingLocalChanges: !driveConnected,
+      });
+
+      if (!driveConnected) {
+        setSyncStatus('local');
+        return;
       }
-
-      if (!driveConnected) return;
 
       if (immediate) {
         if (driveAutoSaveTimerRef.current) {
@@ -783,7 +797,118 @@ export default function App() {
     handleDriveAuthExpiredRef.current = handleDriveAuthExpired;
   }, [applyCloudDataToState, buildSyncPayload, serializeSyncPayload, handleDriveAuthExpired]);
 
-  const silentlyHydrateDriveData = useCallback(async (uid: string) => {
+  const reconcileAndSyncWithDrive = useCallback(async (uid: string, userEmail?: string | null) => {
+    const [userCached, guestCached] = await Promise.all([
+      loadLocalWorkspaceSnapshot(uid),
+      loadLocalWorkspaceSnapshot(LOCAL_CACHE_UID),
+    ]);
+
+    const pendingUserData = userCached?.hasPendingLocalChanges && userCached?.data
+      ? { ...userCached.data, updatedAt: userCached.data.updatedAt || userCached.savedAt }
+      : null;
+
+    const pendingGuestData =
+      guestCached?.data &&
+      (guestCached.hasPendingLocalChanges || hasMeaningfulWorkspaceData(guestCached.data, DEFAULT_SHORTCUT_SYMBOLS))
+        ? { ...guestCached.data, updatedAt: guestCached.data.updatedAt || guestCached.savedAt }
+        : null;
+
+    let pendingLocalData: UserSavedData | null = null;
+    if (pendingUserData && pendingGuestData) {
+      pendingLocalData = mergeDriveData(uid, pendingUserData, pendingGuestData);
+    } else {
+      pendingLocalData = pendingUserData || pendingGuestData;
+    }
+
+    const { payload, fileInfo } = await loadFromGoogleDrive(DEFAULT_SHORTCUT_SYMBOLS);
+    setDriveFileInfo(fileInfo);
+
+    if (payload?.data) {
+      if (pendingLocalData) {
+        const merged = mergeDriveData(uid, payload.data, pendingLocalData);
+        driveHasRealDataRef.current = hasMeaningfulWorkspaceData(merged, DEFAULT_SHORTCUT_SYMBOLS);
+        applyCloudDataRef.current(merged, true);
+        const saved = await backupToGoogleDrive({ ...merged, userId: uid }, userEmail);
+        const syncedDate = new Date(saved.fileInfo.modifiedTime || saved.payload.backedUpAt || Date.now());
+        setDriveFileInfo(saved.fileInfo);
+        setDriveLastBackupAt(syncedDate);
+        setLastSyncedAt(syncedDate);
+        setDriveStatus('saved');
+        setSyncStatus('synced');
+        const syncedSerialized = serializeSyncPayloadRef.current(buildSyncPayloadRef.current({ ...merged, userId: uid }));
+        lastSavedDataRef.current = syncedSerialized;
+        lastDriveSerializedRef.current = syncedSerialized;
+        await saveLocalWorkspaceSnapshot({
+          uid,
+          data: { ...merged, userId: uid, updatedAt: syncedDate.toISOString() },
+          savedAt: syncedDate.toISOString(),
+          driveFileId: saved.fileInfo.fileId,
+          driveModifiedTime: saved.fileInfo.modifiedTime,
+          hasPendingLocalChanges: false,
+        });
+        if (pendingGuestData) {
+          await clearLocalWorkspaceSnapshot(LOCAL_CACHE_UID);
+        }
+      } else {
+        driveHasRealDataRef.current = hasMeaningfulWorkspaceData(payload.data, DEFAULT_SHORTCUT_SYMBOLS);
+        applyCloudDataRef.current(payload.data, true);
+        const syncedDate = new Date(fileInfo?.modifiedTime || payload.backedUpAt || Date.now());
+        setDriveLastBackupAt(syncedDate);
+        setLastSyncedAt(syncedDate);
+        setDriveStatus('saved');
+        setSyncStatus('synced');
+        await saveLocalWorkspaceSnapshot({
+          uid,
+          data: { ...payload.data, userId: uid },
+          savedAt: syncedDate.toISOString(),
+          driveFileId: fileInfo?.fileId,
+          driveModifiedTime: fileInfo?.modifiedTime,
+          hasPendingLocalChanges: false,
+        });
+      }
+    } else if (pendingLocalData) {
+      driveHasRealDataRef.current = hasMeaningfulWorkspaceData(pendingLocalData, DEFAULT_SHORTCUT_SYMBOLS);
+      applyCloudDataRef.current(pendingLocalData, true);
+      const saved = await backupToGoogleDrive({ ...pendingLocalData, userId: uid }, userEmail);
+      const syncedDate = new Date(saved.fileInfo.modifiedTime || saved.payload.backedUpAt || Date.now());
+      setDriveFileInfo(saved.fileInfo);
+      setDriveLastBackupAt(syncedDate);
+      setLastSyncedAt(syncedDate);
+      setDriveStatus('saved');
+      setSyncStatus('synced');
+      const syncedSerialized = serializeSyncPayloadRef.current(buildSyncPayloadRef.current({ ...pendingLocalData, userId: uid }));
+      lastSavedDataRef.current = syncedSerialized;
+      lastDriveSerializedRef.current = syncedSerialized;
+      await saveLocalWorkspaceSnapshot({
+        uid,
+        data: { ...pendingLocalData, userId: uid, updatedAt: syncedDate.toISOString() },
+        savedAt: syncedDate.toISOString(),
+        driveFileId: saved.fileInfo.fileId,
+        driveModifiedTime: saved.fileInfo.modifiedTime,
+        hasPendingLocalChanges: false,
+      });
+      if (pendingGuestData) {
+        await clearLocalWorkspaceSnapshot(LOCAL_CACHE_UID);
+      }
+    } else {
+      driveHasRealDataRef.current = false;
+      const baseline = serializeSyncPayloadRef.current(buildSyncPayloadRef.current());
+      lastSavedDataRef.current = baseline;
+      lastDriveSerializedRef.current = baseline;
+      setDriveLastBackupAt(null);
+      setLastSyncedAt(null);
+      setDriveStatus('idle');
+      setSyncStatus('idle');
+    }
+
+    try {
+      localStorage.removeItem(LOCAL_MODE_PREF_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const silentlyHydrateDriveData = useCallback(async (uid: string, userEmail?: string | null) => {
     if (driveAutoSaveTimerRef.current) {
       clearTimeout(driveAutoSaveTimerRef.current);
       driveAutoSaveTimerRef.current = null;
@@ -792,32 +917,7 @@ export default function App() {
     setDriveStatus('restoring');
     setSyncStatus('syncing');
     try {
-      const { payload, fileInfo } = await loadFromGoogleDrive(DEFAULT_SHORTCUT_SYMBOLS);
-      setDriveFileInfo(fileInfo);
-
-      if (payload?.data) {
-        driveHasRealDataRef.current = hasMeaningfulWorkspaceData(payload.data, DEFAULT_SHORTCUT_SYMBOLS);
-        applyCloudDataRef.current(payload.data, true);
-        const syncedDate = new Date(fileInfo?.modifiedTime || payload.backedUpAt || Date.now());
-        setDriveLastBackupAt(syncedDate);
-        setLastSyncedAt(syncedDate);
-        setDriveStatus('saved');
-        setSyncStatus('synced');
-        void saveLocalWorkspaceSnapshot({
-          uid,
-          data: payload.data,
-          savedAt: syncedDate.toISOString(),
-          driveFileId: fileInfo?.fileId,
-          driveModifiedTime: fileInfo?.modifiedTime,
-        });
-      } else {
-        driveHasRealDataRef.current = false;
-        const baseline = serializeSyncPayloadRef.current(buildSyncPayloadRef.current());
-        lastSavedDataRef.current = baseline;
-        lastDriveSerializedRef.current = baseline;
-        setDriveStatus('idle');
-        setSyncStatus('idle');
-      }
+      await reconcileAndSyncWithDrive(uid, userEmail);
       setDriveConnected(true);
       isDriveDataLoadedRef.current = true;
       window.dispatchEvent(new CustomEvent('account_connected_refresh'));
@@ -831,11 +931,34 @@ export default function App() {
         setDriveError(err?.message || 'Erreur lors de la synchronisation Google Drive.');
       }
     }
+  }, [reconcileAndSyncWithDrive]);
+
+  const handleContinueLocal = useCallback(() => {
+    try {
+      localStorage.setItem(LOCAL_MODE_PREF_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    void (async () => {
+      const guestCached = await loadLocalWorkspaceSnapshot(LOCAL_CACHE_UID);
+      if (guestCached?.data) {
+        applyCloudDataRef.current(guestCached.data, true);
+        const cachedDate = new Date(guestCached.savedAt || Date.now());
+        setLastSyncedAt(cachedDate);
+      }
+      isDriveDataLoadedRef.current = true;
+      setNeedsAuth(false);
+      setAuthNotice(null);
+      setDriveConnected(false);
+      setDriveStatus('idle');
+      setSyncStatus('local');
+    })();
   }, []);
 
-  // Persistent Google session: once signed in, stay signed in across every app launch.
+  // Persistent Google session: once signed in, stay signed in across every app launch & update.
   // Restores local IndexedDB snapshot instantly, silently refreshes the Drive token
-  // (via Play Services on Android), and syncs Drive in the background without showing the login gate.
+  // (via Play Services on Android or cached token on Windows/Web), and merges/syncs Drive.
+  // When signed out, allows offline local-cache usage and auto-syncs once connected.
   useEffect(() => {
     let active = true;
     const unsub = initPersistentDriveAuth(
@@ -846,7 +969,9 @@ export default function App() {
         setAuthNotice(null);
 
         void (async () => {
-          const cached = await loadLocalWorkspaceSnapshot(signedInUser.uid);
+          const cached =
+            (await loadLocalWorkspaceSnapshot(signedInUser.uid)) ||
+            (await loadLocalWorkspaceSnapshot(LOCAL_CACHE_UID));
           if (!active) return;
           if (cached?.data) {
             applyCloudDataRef.current(cached.data, true);
@@ -865,7 +990,7 @@ export default function App() {
           setIsCheckingAuth(false);
 
           if (accessToken) {
-            await silentlyHydrateDriveData(signedInUser.uid);
+            await silentlyHydrateDriveData(signedInUser.uid, signedInUser.email);
           } else {
             setDriveConnected(false);
             setDriveStatus(cached?.data ? 'expired' : 'idle');
@@ -879,13 +1004,37 @@ export default function App() {
         setCurrentUser(null);
         setDriveConnected(false);
         setDriveStatus('idle');
-        setSyncStatus('idle');
-        setNeedsAuth(true);
-        setIsCheckingAuth(false);
         if (driveAutoSaveTimerRef.current) {
           clearTimeout(driveAutoSaveTimerRef.current);
           driveAutoSaveTimerRef.current = null;
         }
+        void (async () => {
+          const guestCached = await loadLocalWorkspaceSnapshot(LOCAL_CACHE_UID);
+          if (!active) return;
+          let prefersLocal = false;
+          try {
+            prefersLocal = localStorage.getItem(LOCAL_MODE_PREF_KEY) === '1';
+          } catch {
+            prefersLocal = false;
+          }
+          const hasGuestData = Boolean(
+            guestCached?.data &&
+              (guestCached.hasPendingLocalChanges || hasMeaningfulWorkspaceData(guestCached.data, DEFAULT_SHORTCUT_SYMBOLS))
+          );
+          if (guestCached?.data && (prefersLocal || hasGuestData)) {
+            applyCloudDataRef.current(guestCached.data, true);
+            setLastSyncedAt(new Date(guestCached.savedAt || Date.now()));
+          }
+          if (prefersLocal || hasGuestData) {
+            isDriveDataLoadedRef.current = true;
+            setNeedsAuth(false);
+            setSyncStatus('local');
+          } else {
+            setSyncStatus('idle');
+            setNeedsAuth(true);
+          }
+          setIsCheckingAuth(false);
+        })();
       }
     );
     return () => {
@@ -903,7 +1052,7 @@ export default function App() {
       void silentRefreshDriveToken(currentUser).then((token) => {
         if (cancelled || !token) return;
         setDriveError(null);
-        void silentlyHydrateDriveData(currentUser.uid);
+        void silentlyHydrateDriveData(currentUser.uid, currentUser.email);
       });
     };
     window.addEventListener('online', tryReconnect);
@@ -927,7 +1076,7 @@ export default function App() {
   }, []);
 
   // Primary Google Drive Sign-In flow (used by both the gate screen and modal reconnect)
-  const handleConnectDrive = useCallback(async () => {
+  const handleConnectDrive = useCallback(async (options?: { switchAccount?: boolean; forceConsent?: boolean }) => {
     setDriveError(null);
     setAuthNotice(null);
     setIsSigningIn(true);
@@ -940,43 +1089,23 @@ export default function App() {
       }
       isDriveDataLoadedRef.current = false;
 
-      const { user } = await connectGoogleDrive({ forceConsent: true });
+      const loginHint = options?.switchAccount
+        ? null
+        : currentUser?.email || rememberedAccount?.email || null;
+      const { user } = await connectGoogleDrive({
+        forceConsent: Boolean(options?.forceConsent),
+        switchAccount: Boolean(options?.switchAccount),
+        loginHint,
+      });
       setCurrentUser(user);
+      setRememberedAccount(loadRememberedGoogleAccount());
       setNeedsAuth(false);
       setIsCheckingAuth(false);
       setDriveStatus('restoring');
       setSyncStatus('syncing');
       setIsLoadingDriveData(true);
 
-      const { payload, fileInfo } = await loadFromGoogleDrive(DEFAULT_SHORTCUT_SYMBOLS);
-      setDriveFileInfo(fileInfo);
-
-      if (payload?.data) {
-        driveHasRealDataRef.current = hasMeaningfulWorkspaceData(payload.data, DEFAULT_SHORTCUT_SYMBOLS);
-        applyCloudDataToState(payload.data, true);
-        const syncedDate = new Date(fileInfo?.modifiedTime || payload.backedUpAt || Date.now());
-        setDriveLastBackupAt(syncedDate);
-        setLastSyncedAt(syncedDate);
-        setDriveStatus('saved');
-        setSyncStatus('synced');
-        void saveLocalWorkspaceSnapshot({
-          uid: user.uid,
-          data: payload.data,
-          savedAt: syncedDate.toISOString(),
-          driveFileId: fileInfo?.fileId,
-          driveModifiedTime: fileInfo?.modifiedTime,
-        });
-      } else {
-        // First-time user: real empty workspace ready; file will be created on first change or manual save
-        driveHasRealDataRef.current = false;
-        const baseline = serializeSyncPayload(buildSyncPayload());
-        lastSavedDataRef.current = baseline;
-        lastDriveSerializedRef.current = baseline;
-        setDriveLastBackupAt(null);
-        setLastSyncedAt(null);
-        setDriveStatus('idle');
-        setSyncStatus('idle');
-      }
+      await reconcileAndSyncWithDrive(user.uid, user.email);
 
       setDriveConnected(true);
       isDriveDataLoadedRef.current = true;
@@ -1021,7 +1150,7 @@ export default function App() {
       setIsSigningIn(false);
       setIsLoadingDriveData(false);
     }
-  }, [applyCloudDataToState, buildSyncPayload, serializeSyncPayload, handleDriveAuthExpired, language]);
+  }, [currentUser?.email, rememberedAccount?.email, reconcileAndSyncWithDrive, handleDriveAuthExpired, language]);
 
   const handleBackupToDriveNow = useCallback(async () => {
     const payload = buildSyncPayload();
@@ -1036,7 +1165,7 @@ export default function App() {
       const recovered = await silentRefreshDriveToken(currentUser);
       if (recovered && currentUser?.uid) {
         setDriveError(null);
-        await silentlyHydrateDriveData(currentUser.uid);
+        await silentlyHydrateDriveData(currentUser.uid, currentUser.email);
         return;
       }
       handleDriveAuthExpired();
@@ -1166,6 +1295,11 @@ export default function App() {
       driveAutoSaveTimerRef.current = null;
     }
     const uidToClear = currentUser?.uid;
+    try {
+      localStorage.removeItem(LOCAL_MODE_PREF_KEY);
+    } catch {
+      // ignore storage errors
+    }
     await signOutGoogleDrive();
     await clearLocalWorkspaceSnapshot(uidToClear);
     resetWorkspaceState();
@@ -1179,24 +1313,31 @@ export default function App() {
     setNeedsAuth(true);
   }, [currentUser?.uid, resetWorkspaceState]);
 
-  // Automatic debounced Google Drive save on every change (settings, filters, checklists, trades, etc.)
+  // Automatic debounced save: writes to Google Drive when connected, or caches locally when offline/signed out
+  // so changes are automatically merged & uploaded as soon as the user connects to Google Drive.
   useEffect(() => {
-    if (!currentUser || !isDriveDataLoadedRef.current) return;
+    if (!isDriveDataLoadedRef.current) return;
     const payload = buildSyncPayload();
     const serialized = serializeSyncPayload(payload);
 
-    if (serialized === lastDriveSerializedRef.current) return;
+    if (currentUser && driveConnected && serialized === lastDriveSerializedRef.current) return;
 
-    if (!driveConnected || !driveAutoBackup) {
+    const cacheUid = currentUser?.uid || LOCAL_CACHE_UID;
+    if (!currentUser || !driveConnected || !driveAutoBackup) {
       if (serialized === lastSavedDataRef.current) return;
       lastSavedDataRef.current = serialized;
+      const savedAtIso = new Date().toISOString();
       void saveLocalWorkspaceSnapshot({
-        uid: currentUser.uid,
-        data: { ...payload, userId: currentUser.uid },
-        savedAt: new Date().toISOString(),
+        uid: cacheUid,
+        data: { ...payload, userId: cacheUid, updatedAt: savedAtIso },
+        savedAt: savedAtIso,
         driveFileId: driveFileInfo?.fileId,
         driveModifiedTime: driveLastBackupAt?.toISOString(),
+        hasPendingLocalChanges: true,
       });
+      if (!driveConnected) {
+        setSyncStatus('local');
+      }
       return;
     }
 
@@ -2012,7 +2153,10 @@ export default function App() {
   if (needsAuth) {
     return (
       <GoogleDriveGate
-        onSignIn={handleConnectDrive}
+        onSignIn={() => void handleConnectDrive()}
+        onSwitchAccount={() => void handleConnectDrive({ switchAccount: true })}
+        onContinueLocal={handleContinueLocal}
+        rememberedAccount={rememberedAccount}
         isSigningIn={isSigningIn}
         notice={authNotice}
       />
@@ -2063,7 +2207,7 @@ export default function App() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 p-2.5 sm:p-4 md:p-6 pb-20 md:pb-6 max-w-[1700px] w-full mx-auto space-y-3 sm:space-y-4 min-w-0">
+      <main className="flex-1 p-2.5 sm:p-4 md:p-5 pb-20 md:pb-6 w-full space-y-3 sm:space-y-4 min-w-0">
         {activeTab === 'chart' && (
           <div className="w-full space-y-3 sm:space-y-4 min-w-0">
             {/* Real-time Search & Favorites Bar with Live Stream & Decision Factors Sync */}

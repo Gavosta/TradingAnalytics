@@ -52,7 +52,7 @@ export interface SyncResult {
   error?: string;
 }
 
-const VALID_ACTIVE_TABS = new Set(['chart', 'news', 'macro', 'journal', 'portfolio', 'fiscal']);
+const VALID_ACTIVE_TABS = new Set(['chart', 'news', 'macro', 'journal', 'portfolio', 'fiscal', 'basics']);
 const VALID_LANGUAGES = new Set(['fr', 'en']);
 const VALID_NEWS_SOURCES = new Set(['forexfactory', 'yahoo', 'all']);
 const VALID_TIMEFRAMES = new Set(['1m', '5m', '15m', '1h', '4h', '1D']);
@@ -289,13 +289,40 @@ export function mergeDriveData(
     .filter((s) => !deletedPortfolioSet.has(s.id) && !mergedPortfolioMap.has(s.id))
     .forEach((s) => mergedPortfolioMap.set(s.id, s));
 
+  const mergedCustomAssetsMap = new Map<string, Asset>();
+  (drive.customAssets || []).forEach((a) => {
+    if (a?.symbol) mergedCustomAssetsMap.set(a.symbol, a);
+  });
+  (memory.customAssets || []).forEach((a) => {
+    if (a?.symbol && !mergedCustomAssetsMap.has(a.symbol)) {
+      mergedCustomAssetsMap.set(a.symbol, a);
+    }
+  });
+
   const driveTime = Date.parse(String(drive.updatedAt || '')) || 0;
   const memoryTime = Date.parse(String(memory.updatedAt || '')) || 0;
   const base = memoryTime > driveTime ? { ...drive, ...memory } : { ...memory, ...drive };
 
+  const primaryShortcuts = memoryTime > driveTime ? memory.shortcutSymbols : drive.shortcutSymbols;
+  const secondaryShortcuts = memoryTime > driveTime ? drive.shortcutSymbols : memory.shortcutSymbols;
+  const mergedShortcuts =
+    primaryShortcuts || secondaryShortcuts
+      ? Array.from(new Set([...(primaryShortcuts || []), ...(secondaryShortcuts || [])]))
+      : undefined;
+
+  const mergedTaxChecklist =
+    drive.taxChecklist || memory.taxChecklist
+      ? memoryTime > driveTime
+        ? { ...(drive.taxChecklist || {}), ...(memory.taxChecklist || {}) }
+        : { ...(memory.taxChecklist || {}), ...(drive.taxChecklist || {}) }
+      : undefined;
+
   return normalizeUserSavedData(userId, {
     ...base,
     userId,
+    shortcutSymbols: mergedShortcuts,
+    customAssets: mergedCustomAssetsMap.size > 0 ? Array.from(mergedCustomAssetsMap.values()) : undefined,
+    taxChecklist: mergedTaxChecklist,
     journalEntries: Array.from(mergedJournalMap.values()),
     deletedJournalIds: Array.from(deletedJournalSet).slice(-1000),
     portfolioStocks: Array.from(mergedPortfolioMap.values()),

@@ -5,10 +5,17 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { BACKUP_FILE_NAME, BACKUP_FOLDER_NAME } from '../services/googleDriveBackup';
+import {
+  BACKUP_FILE_NAME,
+  BACKUP_FOLDER_NAME,
+  RememberedGoogleAccount,
+} from '../services/googleDriveBackup';
 
 interface GoogleDriveGateProps {
   onSignIn: () => void;
+  onSwitchAccount?: () => void;
+  onContinueLocal?: () => void;
+  rememberedAccount?: RememberedGoogleAccount | null;
   isSigningIn: boolean;
   notice?: string | null;
 }
@@ -41,6 +48,9 @@ export const GoogleDriveLoadingScreen: React.FC<{ message?: string }> = ({ messa
 
 export const GoogleDriveGate: React.FC<GoogleDriveGateProps> = ({
   onSignIn,
+  onSwitchAccount,
+  onContinueLocal,
+  rememberedAccount,
   isSigningIn,
   notice,
 }) => {
@@ -76,6 +86,32 @@ export const GoogleDriveGate: React.FC<GoogleDriveGateProps> = ({
           <div className="p-3 bg-amber-500/15 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
             <span>{notice}</span>
+          </div>
+        )}
+
+        {/* Remembered Google Account Badge (no password ever stored) */}
+        {rememberedAccount?.email && (
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
+            {rememberedAccount.photoURL ? (
+              <img
+                src={rememberedAccount.photoURL}
+                alt=""
+                className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-700"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-cyan-600/20 border border-cyan-500/40 text-cyan-300 font-bold text-sm flex items-center justify-center shrink-0">
+                {(rememberedAccount.displayName || rememberedAccount.email).charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-slate-100 truncate">
+                {rememberedAccount.displayName || rememberedAccount.email.split('@')[0]}
+              </div>
+              <div className="text-[11px] text-slate-400 truncate font-mono">
+                {rememberedAccount.email}
+              </div>
+            </div>
           </div>
         )}
 
@@ -120,9 +156,42 @@ export const GoogleDriveGate: React.FC<GoogleDriveGateProps> = ({
               ? isFr
                 ? 'Connexion en cours...'
                 : 'Signing in...'
+              : rememberedAccount?.email
+              ? isFr
+                ? 'Reconnexion rapide'
+                : 'Quick reconnect'
               : 'Sign in with Google'}
           </span>
         </button>
+
+        {rememberedAccount?.email && onSwitchAccount && (
+          <button
+            type="button"
+            onClick={onSwitchAccount}
+            disabled={isSigningIn}
+            className="w-full py-1.5 text-[11px] font-medium text-slate-400 hover:text-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {isFr ? 'Utiliser un autre compte Google' : 'Use another Google account'}
+          </button>
+        )}
+
+        {onContinueLocal && (
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              onClick={onContinueLocal}
+              disabled={isSigningIn}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 text-slate-200 font-semibold text-xs transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              {isFr ? 'Continuer en local (hors ligne)' : 'Continue locally (offline)'}
+            </button>
+            <p className="text-[11px] text-slate-400 text-center leading-relaxed">
+              {isFr
+                ? 'Vos favoris, portefeuille et journal restent en cache local et seront synchronisés dès que vous connecterez Google Drive.'
+                : 'Your favorites, portfolio and journal are cached locally and will sync automatically when you connect Google Drive.'}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

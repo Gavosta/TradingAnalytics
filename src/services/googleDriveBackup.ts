@@ -18,7 +18,57 @@ export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'
 const BACKUP_FOLDER_NAME = 'TradingAnalytics Backups';
 const BACKUP_FILE_NAME = 'tradinganalytics-backup.json';
 const WEB_TOKEN_STORAGE_KEY = 'trading_app_gdrive_web_token_v1';
+const REMEMBERED_ACCOUNT_KEY = 'trading_app_remembered_google_account_v1';
 const WEB_TOKEN_TTL_MS = 55 * 60 * 1000; // Google access tokens live ~60 min
+
+export interface RememberedGoogleAccount {
+  uid: string;
+  email: string;
+  displayName?: string | null;
+  photoURL?: string | null;
+}
+
+export function saveRememberedGoogleAccount(user: Pick<User, 'uid' | 'email' | 'displayName' | 'photoURL'>): void {
+  if (!user?.email) return;
+  try {
+    const record: RememberedGoogleAccount = {
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName || null,
+      photoURL: user.photoURL || null,
+    };
+    localStorage.setItem(REMEMBERED_ACCOUNT_KEY, JSON.stringify(record));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadRememberedGoogleAccount(): RememberedGoogleAccount | null {
+  try {
+    const raw = localStorage.getItem(REMEMBERED_ACCOUNT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RememberedGoogleAccount>;
+    if (typeof parsed.email === 'string' && parsed.email.includes('@') && typeof parsed.uid === 'string') {
+      return {
+        uid: parsed.uid,
+        email: parsed.email,
+        displayName: typeof parsed.displayName === 'string' ? parsed.displayName : null,
+        photoURL: typeof parsed.photoURL === 'string' ? parsed.photoURL : null,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearRememberedGoogleAccount(): void {
+  try {
+    localStorage.removeItem(REMEMBERED_ACCOUNT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface GoogleDriveAuthPluginInterface {
   silentAuthorize(options: { scopes: string[] }): Promise<{
@@ -173,6 +223,7 @@ export function hasMeaningfulWorkspaceData(
   if (!data) return false;
   if (Array.isArray(data.journalEntries) && data.journalEntries.length > 0) return true;
   if (Array.isArray(data.portfolioStocks) && data.portfolioStocks.length > 0) return true;
+  if (Array.isArray(data.customAssets) && data.customAssets.length > 0) return true;
   if (data.taxChecklist && Object.values(data.taxChecklist).some(Boolean)) return true;
   if (Array.isArray(data.shortcutSymbols) && defaultShortcuts && defaultShortcuts.length > 0) {
     const a = data.shortcutSymbols;
@@ -214,12 +265,22 @@ export async function silentRefreshDriveToken(user?: User | null): Promise<strin
   silentRefreshInFlight = (async () => {
     try {
       if (Capacitor.isNativePlatform()) {
-        const res = await NativeGoogleDriveAuth.silentAuthorize({
-          scopes: [...GOOGLE_DRIVE_SCOPES],
-        });
-        if (res?.accessToken) {
-          cachedDriveAccessToken = res.accessToken;
-          return res.accessToken;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const res = await NativeGoogleDriveAuth.silentAuthorize({
+            scopes: [...GOOGLE_DRIVE_SCOPES],
+          });
+          if (res?.accessToken) {
+            cachedDriveAccessToken = res.accessToken;
+            return res.accessToken;
+          }
+          // If Play Services explicitly requires interactive consent, stop retrying
+          if (res?.needsInteractive) {
+            return null;
+          }
+          // Transient cold-start failure right after an APK update: retry once briefly
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 900));
+          }
         }
         return null;
       }
@@ -253,6 +314,7 @@ export function initPersistentDriveAuth(
 ): () => void {
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
+      saveRememberedGoogleAccount(user);
       if (isAuthorizingDrive) return;
       if (cachedDriveAccessToken) {
         onUserSession(user, cachedDriveAccessToken);
@@ -297,9 +359,13 @@ export function initDriveAuth(
  */
 export async function connectGoogleDrive(options?: {
   forceConsent?: boolean;
+  loginHint?: string | null;
+  switchAccount?: boolean;
 }): Promise<{ user: User; accessToken: string }> {
   try {
     isAuthorizingDrive = true;
+    const remembered = options?.switchAccount ? null : loadRememberedGoogleAccount();
+    const effectiveLoginHint = options?.switchAccount ? null : options?.loginHint || remembered?.email || null;
 
     if (Capacitor.isNativePlatform()) {
       await ensureNativeSocialLoginInitialized();
@@ -308,7 +374,7 @@ export async function connectGoogleDrive(options?: {
         options: {
           // Do NOT include 'email' or 'profile' on Android (already included by plugin)
           scopes: [...GOOGLE_DRIVE_SCOPES],
-          filterByAuthorizedAccounts: false,
+          filterByAuthorizedAccounts: Boolean(effectiveLoginHint) && !options?.switchAccount,
         },
       });
 
@@ -329,11 +395,26 @@ export async function connectGoogleDrive(options?: {
       cachedDriveAccessToken = accessToken;
       cachedDriveFileId = null;
       cachedFolderId = null;
+      saveRememberedGoogleAccount(userCredential.user);
 
       return { user: userCredential.user, accessToken: cachedDriveAccessToken };
     }
 
-    const provider = options?.forceConsent ? driveReconnectProvider : driveGoogleProvider;
+    const provider = new GoogleAuthProvider();
+    GOOGLE_DRIVE_SCOPES.forEach((scope) => provider.addScope(scope));
+    const customParams: Record<string, string> = {
+      include_granted_scopes: 'true',
+    };
+    if (options?.switchAccount) {
+      customParams.prompt = 'select_account';
+    } else if (options?.forceConsent) {
+      customParams.prompt = effectiveLoginHint ? 'consent' : 'select_account consent';
+    }
+    if (effectiveLoginHint) {
+      customParams.login_hint = effectiveLoginHint;
+    }
+    provider.setCustomParameters(customParams);
+
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -343,6 +424,7 @@ export async function connectGoogleDrive(options?: {
     cachedDriveFileId = null;
     cachedFolderId = null;
     saveWebToken(result.user.uid, credential.accessToken);
+    saveRememberedGoogleAccount(result.user);
 
     return { user: result.user, accessToken: cachedDriveAccessToken };
   } finally {

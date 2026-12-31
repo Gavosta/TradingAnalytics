@@ -12,6 +12,7 @@ interface ErrorBoundaryState {
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  declare readonly props: Readonly<ErrorBoundaryProps>;
   public state: ErrorBoundaryState = {
     hasError: false,
     errorMessage: '',

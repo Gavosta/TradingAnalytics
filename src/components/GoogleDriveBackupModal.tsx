@@ -19,6 +19,7 @@ import {
   ToggleLeft,
   ToggleRight,
   LogOut,
+  Monitor,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -28,6 +29,12 @@ import {
   DriveBackupFileInfo,
   formatBytes,
 } from '../services/googleDriveBackup';
+import {
+  ElectronDesktopSettings,
+  getElectronDesktopSettings,
+  isElectronWindows,
+  updateElectronDesktopSettings,
+} from '../services/appUpdaterService';
 import { User } from '../services/firebase';
 import { normalizeUserSavedData, UserSavedData } from '../services/userPersistence';
 
@@ -85,6 +92,35 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
   const [pendingImportData, setPendingImportData] = useState<UserSavedData | null>(null);
   const [pendingImportName, setPendingImportName] = useState<string>('');
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const isWindowsApp = isElectronWindows();
+  const [windowsSettings, setWindowsSettings] = useState<ElectronDesktopSettings>({
+    launchAtStartup: false,
+    minimizeToTrayOnClose: false,
+  });
+
+  React.useEffect(() => {
+    if (!isOpen || !isWindowsApp) return;
+    let cancelled = false;
+    void getElectronDesktopSettings().then((loaded) => {
+      if (!cancelled && loaded) {
+        setWindowsSettings(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isWindowsApp]);
+
+  const handleToggleWindowsSetting = async (
+    key: 'launchAtStartup' | 'minimizeToTrayOnClose'
+  ) => {
+    const nextValue = !windowsSettings[key];
+    setWindowsSettings((prev) => ({ ...prev, [key]: nextValue }));
+    const updated = await updateElectronDesktopSettings({ [key]: nextValue });
+    if (updated) {
+      setWindowsSettings(updated);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -589,6 +625,62 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* Windows Desktop Options (only shown inside Electron Windows app) */}
+          {isWindowsApp && (
+            <div className="pt-2 border-t border-slate-800 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                <Monitor className="w-3.5 h-3.5 text-cyan-400" />
+                <span>{isFr ? 'Application Windows' : 'Windows Application'}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleWindowsSetting('launchAtStartup')}
+                className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800 transition-colors cursor-pointer text-left"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-200">
+                    {isFr ? 'Lancer au démarrage de Windows' : 'Launch at Windows startup'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {isFr
+                      ? "Ouvre automatiquement l'application avec votre session"
+                      : 'Automatically starts the app when you sign in'}
+                  </div>
+                </div>
+                {windowsSettings.launchAtStartup ? (
+                  <ToggleRight className="w-7 h-7 text-emerald-400 shrink-0" />
+                ) : (
+                  <ToggleLeft className="w-7 h-7 text-slate-500 shrink-0" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleWindowsSetting('minimizeToTrayOnClose')}
+                className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800 transition-colors cursor-pointer text-left"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-200">
+                    {isFr
+                      ? 'Réduire à la fermeture'
+                      : 'Minimize to tray on close'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {isFr
+                      ? "Garde l'application active près de l'horloge (clic droit → Quitter pour fermer)"
+                      : 'Keeps the app running in the system tray (right-click → Quit to exit)'}
+                  </div>
+                </div>
+                {windowsSettings.minimizeToTrayOnClose ? (
+                  <ToggleRight className="w-7 h-7 text-emerald-400 shrink-0" />
+                ) : (
+                  <ToggleLeft className="w-7 h-7 text-slate-500 shrink-0" />
+                )}
+              </button>
             </div>
           )}
 

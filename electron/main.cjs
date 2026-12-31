@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const net = require('net');
 const http = require('http');
 
@@ -13,11 +14,162 @@ const ALLOWED_OAUTH_HOSTS = [
 ];
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
 let serverStarted = false;
 let activePort = 43120;
 let autoUpdater = null;
 let downloadedUpdateInfo = null;
 let updateCheckPromise = null;
+let desktopSettings = {
+  launchAtStartup: false,
+  minimizeToTrayOnClose: false,
+};
+
+function getDesktopSettingsPath() {
+  return path.join(app.getPath('userData'), 'desktop-settings.json');
+}
+
+function loadDesktopSettings() {
+  try {
+    const filePath = getDesktopSettingsPath();
+    if (!fs.existsSync(filePath)) return desktopSettings;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    desktopSettings = {
+      launchAtStartup: Boolean(raw?.launchAtStartup),
+      minimizeToTrayOnClose: Boolean(raw?.minimizeToTrayOnClose),
+    };
+  } catch (err) {
+    console.warn('Could not load desktop-settings.json:', err?.message || err);
+  }
+  return desktopSettings;
+}
+
+function saveDesktopSettings() {
+  try {
+    const filePath = getDesktopSettingsPath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(desktopSettings, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('Could not save desktop-settings.json:', err?.message || err);
+  }
+}
+
+function applyLaunchAtStartupSetting(enabled) {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  if (!app.isPackaged) return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: process.execPath,
+    });
+  } catch (err) {
+    console.warn('setLoginItemSettings failed:', err?.message || err);
+  }
+}
+
+function restoreMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: 'Ouvrir TradingAnalytics',
+      click: () => restoreMainWindow(),
+    },
+    { type: 'separator' },
+    {
+      label: 'Lancer au démarrage de Windows',
+      type: 'checkbox',
+      checked: desktopSettings.launchAtStartup,
+      click: (item) => {
+        desktopSettings.launchAtStartup = Boolean(item.checked);
+        saveDesktopSettings();
+        applyLaunchAtStartupSetting(desktopSettings.launchAtStartup);
+        updateTrayMenu();
+      },
+    },
+    {
+      label: 'Réduire dans la zone de notification à la fermeture',
+      type: 'checkbox',
+      checked: desktopSettings.minimizeToTrayOnClose,
+      click: (item) => {
+        desktopSettings.minimizeToTrayOnClose = Boolean(item.checked);
+        saveDesktopSettings();
+        updateTrayMenu();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quitter',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function ensureTray() {
+  if (tray) {
+    updateTrayMenu();
+    return true;
+  }
+  try {
+    const iconPath = path.join(__dirname, 'build', 'icon.png');
+    const rawIcon = nativeImage.createFromPath(iconPath);
+    const trayIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 16, height: 16 });
+    tray = new Tray(trayIcon);
+    tray.setToolTip('TradingAnalytics');
+    tray.on('click', () => restoreMainWindow());
+    tray.on('double-click', () => restoreMainWindow());
+    updateTrayMenu();
+    return true;
+  } catch (err) {
+    console.warn('Could not create system tray:', err?.message || err);
+    tray = null;
+    return false;
+  }
+}
+
+function destroyTray() {
+  if (tray) {
+    try {
+      tray.destroy();
+    } catch {
+      // ignore
+    }
+    tray = null;
+  }
+}
+
+function updateDesktopSettings(partial) {
+  if (partial && typeof partial === 'object') {
+    if (typeof partial.launchAtStartup === 'boolean') {
+      desktopSettings.launchAtStartup = partial.launchAtStartup;
+      applyLaunchAtStartupSetting(desktopSettings.launchAtStartup);
+    }
+    if (typeof partial.minimizeToTrayOnClose === 'boolean') {
+      desktopSettings.minimizeToTrayOnClose = partial.minimizeToTrayOnClose;
+      if (desktopSettings.minimizeToTrayOnClose) {
+        ensureTray();
+      } else {
+        destroyTray();
+      }
+    }
+    saveDesktopSettings();
+  }
+  return {
+    ...desktopSettings,
+    isPackaged: app.isPackaged,
+  };
+}
 
 // Single-instance lock so updates and relaunches stay clean
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -25,10 +177,7 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    restoreMainWindow();
   });
 }
 
@@ -196,6 +345,15 @@ function registerIpcHandlers() {
     port: activePort,
   }));
 
+  ipcMain.handle('desktop:getSettings', () => ({
+    ...desktopSettings,
+    isPackaged: app.isPackaged,
+  }));
+
+  ipcMain.handle('desktop:setSettings', (_event, partial) => {
+    return updateDesktopSettings(partial);
+  });
+
   ipcMain.handle('app:openExternal', async (_event, rawUrl) => {
     if (typeof rawUrl === 'string' && isSafeExternalUrl(rawUrl)) {
       await shell.openExternal(rawUrl);
@@ -260,6 +418,7 @@ function registerIpcHandlers() {
       return false;
     }
     // Installs silently over the current version without uninstalling or deleting user data
+    isQuitting = true;
     setImmediate(() => {
       autoUpdater.quitAndInstall(false, true);
     });
@@ -318,6 +477,17 @@ async function createMainWindow(port) {
     return { action: 'deny' };
   });
 
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && desktopSettings.minimizeToTrayOnClose) {
+      event.preventDefault();
+      if (ensureTray()) {
+        mainWindow.hide();
+      } else {
+        mainWindow.minimize();
+      }
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -325,8 +495,17 @@ async function createMainWindow(port) {
   await mainWindow.loadURL(`http://localhost:${port}`);
 }
 
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.tradinganalytics.wealthhub');
+  loadDesktopSettings();
+  applyLaunchAtStartupSetting(desktopSettings.launchAtStartup);
+  if (desktopSettings.minimizeToTrayOnClose) {
+    ensureTray();
+  }
   registerIpcHandlers();
   setupAutoUpdater();
 
@@ -341,12 +520,14 @@ app.whenReady().then(async () => {
   app.on('activate', async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       await createMainWindow(activePort);
+    } else {
+      restoreMainWindow();
     }
   });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && (!desktopSettings.minimizeToTrayOnClose || isQuitting)) {
     app.quit();
   }
 });

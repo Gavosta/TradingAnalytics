@@ -32,10 +32,18 @@ interface ElectronProgressEvent {
   bytesPerSecond: number;
 }
 
+export interface ElectronDesktopSettings {
+  launchAtStartup: boolean;
+  minimizeToTrayOnClose: boolean;
+  isPackaged?: boolean;
+}
+
 interface ElectronDesktopBridge {
   isElectron: boolean;
   platform: string;
   getInfo: () => Promise<ElectronAppInfo>;
+  getSettings?: () => Promise<ElectronDesktopSettings>;
+  setSettings?: (partial: Partial<Pick<ElectronDesktopSettings, 'launchAtStartup' | 'minimizeToTrayOnClose'>>) => Promise<ElectronDesktopSettings>;
   checkForUpdates: () => Promise<ElectronUpdaterCheckResponse>;
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<boolean>;
@@ -464,5 +472,29 @@ export async function installDownloadedWindowsUpdate(): Promise<boolean> {
 export async function openInstallPermissionSettings(): Promise<void> {
   if (isNativeAndroid()) {
     await AppUpdaterNative.openInstallPermissionSettings();
+  }
+}
+
+export async function getElectronDesktopSettings(): Promise<ElectronDesktopSettings | null> {
+  if (!isElectronWindows() || !window.electronApp?.getSettings) {
+    return null;
+  }
+  try {
+    return await window.electronApp.getSettings();
+  } catch {
+    return null;
+  }
+}
+
+export async function updateElectronDesktopSettings(
+  partial: Partial<Pick<ElectronDesktopSettings, 'launchAtStartup' | 'minimizeToTrayOnClose'>>
+): Promise<ElectronDesktopSettings | null> {
+  if (!isElectronWindows() || !window.electronApp?.setSettings) {
+    return null;
+  }
+  try {
+    return await window.electronApp.setSettings(partial);
+  } catch {
+    return null;
   }
 }

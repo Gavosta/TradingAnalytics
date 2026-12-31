@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('electronApp', {
   isElectron: true,
   platform: process.platform,
   getInfo: () => ipcRenderer.invoke('desktop:getInfo'),
+  getSettings: () => ipcRenderer.invoke('desktop:getSettings'),
+  setSettings: (partial) => ipcRenderer.invoke('desktop:setSettings', partial),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),

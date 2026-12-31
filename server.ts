@@ -1081,7 +1081,9 @@ app.get("/api/news", async (req, res) => {
   const maxAgeMs = 48 * 3600_000;
   const preferredAgeMs = 24 * 3600_000;
   const maxFutureMs = 2 * 60_000;
-  const quoteSpamRegex = /cours action .* cotation bourse|stock price today|live quote|cotation en direct/i;
+  const quoteSpamRegex =
+    /cours\s+action\s+.*cotation\s+bourse|stock\s+price\s+today|live\s+quote|cotation\s+en\s+direct|\bwarrants?\b|\bdwrt\b|\bboerse\s+(?:stuttgart|frankfurt|xetra)\b|\bturbo\s+(?:call|put|infini|illimit[eé])\b|\bcertificat\s+(?:bonus|discount|capped|turbo|100%)\b|\bbourse\s+direct\b.*\bcotation\b|\s-\s*cotation\s+[a-z0-9]/i;
+  const isinCodeRegex = /(?:^|[^A-Z0-9])[A-Z]{2}[0-9][A-Z0-9]{8}[0-9](?:$|[^A-Z0-9])/;
 
   const results = await Promise.allSettled(
     feeds.map(async (feed: FeedEntry) => {
@@ -1104,11 +1106,12 @@ app.get("/api/news", async (req, res) => {
           let title = rawTitle
             .replace(/^FinancialJuice:\s*/i, "")
             .replace(/\s*-\s*Google (?:Actualités|News)$/i, "")
+            .replace(/^actualit[eé]s?\s+(?=[A-Z0-9])/i, "")
             .trim();
           if (feed.isAggregator && sourceTag && title.endsWith(` - ${sourceTag}`)) {
             title = title.slice(0, -(` - ${sourceTag}`).length).trim();
           }
-          if (!title || quoteSpamRegex.test(title)) return null;
+          if (!title || quoteSpamRegex.test(title) || isinCodeRegex.test(title)) return null;
 
           const link = extractXmlTag(block, "link") || "https://www.google.com/finance";
           const pubDateRaw = extractXmlTag(block, "pubDate");

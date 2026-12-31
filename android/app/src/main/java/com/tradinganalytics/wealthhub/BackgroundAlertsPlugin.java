@@ -163,4 +163,39 @@ public class BackgroundAlertsPlugin extends Plugin {
             call.resolve(ret);
         }
     }
+
+    @PluginMethod
+    public void showNewsNotification(PluginCall call) {
+        final Context appContext = getContext().getApplicationContext();
+        final int notifId = call.getInt("id", 20001);
+        final String title = call.getString("title", "");
+        final String summary = call.getString("summary", "");
+        final String url = call.getString("url", "");
+        final String coverUrl = call.getString("coverUrl", "");
+        final boolean isFr = !"en".equalsIgnoreCase(call.getString("language", "fr"));
+        final boolean postSummary = call.getBoolean("postSummary", true);
+
+        new Thread(() -> {
+            boolean shown = false;
+            try {
+                shown = BackgroundNewsJobService.postSingleNewsNotification(
+                    appContext,
+                    notifId,
+                    title,
+                    summary,
+                    url,
+                    coverUrl,
+                    null
+                );
+                if (shown && postSummary) {
+                    BackgroundNewsJobService.postNewsGroupSummary(appContext, isFr);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "showNewsNotification error: " + e.getMessage());
+            }
+            JSObject ret = new JSObject();
+            ret.put("shown", shown);
+            call.resolve(ret);
+        }, "ShowNewsNotifWorker").start();
+    }
 }

@@ -18,7 +18,10 @@ import android.util.Log;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import android.net.Uri;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -60,6 +63,7 @@ public class BackgroundNewsJobService extends JobService {
     public static final String KEY_SEEN_KEYS = "seen_keys";
     public static final String KEY_SEEN_TOKENS = "seen_tokens";
     public static final String KEY_IN_FOREGROUND = "app_in_foreground";
+    public static final String EXTRA_ARTICLE_URL = "open_article_url";
 
     private static final String TAG = "BgNewsJobService";
     private static final String CHANNEL_NEWS_ID = "news_alerts";
@@ -75,11 +79,56 @@ public class BackgroundNewsJobService extends JobService {
 
     private static final Pattern ITEM_PATTERN = Pattern.compile("<item[\\s\\S]*?</item>", Pattern.CASE_INSENSITIVE);
     private static final Pattern TAG_HTML_PATTERN = Pattern.compile("<[^>]*>");
+    private static final Pattern MEDIA_IMG_PATTERN = Pattern.compile(
+        "<media:(?:content|thumbnail)\\b[^>]*\\burl=[\"']([^\"']+)[\"'][^>]*>",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern ENCLOSURE_PATTERN = Pattern.compile(
+        "<enclosure\\b([^>]*)>",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern ATTR_URL_PATTERN = Pattern.compile(
+        "\\burl=[\"']([^\"']+)[\"']",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern ATTR_TYPE_PATTERN = Pattern.compile(
+        "\\btype=[\"']([^\"']+)[\"']",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern IMG_SRC_PATTERN = Pattern.compile(
+        "<img\\b[^>]*\\bsrc=[\"']([^\"']+)[\"'][^>]*>",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern BAD_IMAGE_PATTERN = Pattern.compile(
+        "pixel|1x1|spacer|favicon|avatar|badge|logo|sprite|\\.svg(\\?|$)|\\.gif(\\?|$)",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern IMG_EXT_PATTERN = Pattern.compile(
+        "\\.(jpe?g|png|webp|avif)(\\?|$)",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final int MAX_COVER_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_COVER_DIM = 1024;
+    private static final int MIN_COVER_WIDTH = 120;
+    private static final int MIN_COVER_HEIGHT = 80;
+    private static final int MAX_BRIEF_SUMMARY_CHARS = 180;
     private static final Pattern NON_ALNUM_PATTERN = Pattern.compile("[^a-z0-9]+");
     private static final Pattern TRAILING_PUB_PATTERN = Pattern.compile("\\s+[–—-]\\s+[^–—-]{2,35}$");
-    private static final Pattern QUOTE_SPAM_PATTERN = Pattern.compile(
-        "cours action .* cotation bourse|stock price today|live quote|cotation en direct",
+    private static final Pattern LEADING_ACTUALITES_PATTERN = Pattern.compile(
+        "^actualit[eé]s?\\s+(?=[A-Z0-9])",
         Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern QUOTE_SPAM_PATTERN = Pattern.compile(
+        "cours\\s+action\\s+.*cotation\\s+bourse|stock\\s+price\\s+today|live\\s+quote|cotation\\s+en\\s+direct"
+            + "|\\bwarrants?\\b|\\bdwrt\\b|\\bboerse\\s+(?:stuttgart|frankfurt|xetra)\\b"
+            + "|\\bturbo\\s+(?:call|put|infini|illimit[eé])\\b"
+            + "|\\bcertificat\\s+(?:bonus|discount|capped|turbo|100%)\\b"
+            + "|\\b(?:bourse\\s+direct)\\b.*\\bcotation\\b"
+            + "|\\s-\\s*cotation\\s+[A-Z0-9]",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern ISIN_CODE_PATTERN = Pattern.compile(
+        "(?:^|[^A-Z0-9])[A-Z]{2}[0-9][A-Z0-9]{8}[0-9](?:$|[^A-Z0-9])"
     );
 
     private static final Set<String> STOP_WORDS = new HashSet<>(Arrays.asList(
@@ -178,10 +227,11 @@ public class BackgroundNewsJobService extends JobService {
                     .replaceFirst("(?i)^FinancialJuice:\\s*", "")
                     .replaceFirst("(?i)\\s*-\\s*Google (?:Actualités|News)$", "")
                     .trim();
+                title = LEADING_ACTUALITES_PATTERN.matcher(title).replaceFirst("").trim();
                 if (isAggregator && !sourceTag.isEmpty() && title.endsWith(" - " + sourceTag)) {
                     title = title.substring(0, title.length() - (" - " + sourceTag).length()).trim();
                 }
-                if (title.isEmpty() || QUOTE_SPAM_PATTERN.matcher(title).find()) continue;
+                if (title.isEmpty() || isQuoteOrWarrantSpam(title)) continue;
 
                 String link = extractXmlTag(block, "link");
                 String pubRaw = extractXmlTag(block, "pubDate");
@@ -217,6 +267,12 @@ public class BackgroundNewsJobService extends JobService {
                 if (isNearDuplicate(tokens, seenTokens, now)) continue;
 
                 String summary = extractXmlTag(block, "description");
+                if (summary.length() < 20) {
+                    String contentEncoded = extractXmlTag(block, "content:encoded");
+                    if (contentEncoded.length() > summary.length()) {
+                        summary = contentEncoded;
+                    }
+                }
                 String combinedNorm = normalizeText(title + " " + summary);
                 List<String> hits = findHits(combinedNorm, rules);
                 List<String> sourceHits = findSourceHits(normalizeText(displaySource + " " + link), sourceRules);
@@ -224,8 +280,10 @@ public class BackgroundNewsJobService extends JobService {
                     if (tokens.size() >= 4) {
                         seenTokens.add(new TokenEntry(tokens, now));
                     }
+                    String briefSummary = buildBriefSummary(summary, title, displaySource);
+                    String coverUrl = extractXmlImage(block);
                     List<String> labels = !hits.isEmpty() ? hits : sourceHits;
-                    matches.add(new ParsedMatch(titleKey, title, displaySource, link, labels, pubMs));
+                    matches.add(new ParsedMatch(titleKey, title, briefSummary, displaySource, link, coverUrl, labels, pubMs));
                 }
             }
         }
@@ -247,40 +305,20 @@ public class BackgroundNewsJobService extends JobService {
         int statusIcon = R.drawable.ic_stat_bell;
         Bitmap largeIcon = BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_notif_bell);
         int accentColor = Color.parseColor("#EF4444");
-        String summaryLabel = isFr ? "Actualités favoris" : "Favorite News";
 
         for (int i = 0; i < count; i++) {
             ParsedMatch m = matches.get(i);
-            StringBuilder hitLabel = new StringBuilder();
-            for (int h = 0; h < Math.min(2, m.hits.size()); h++) {
-                if (h > 0) hitLabel.append(" · ");
-                hitLabel.append(m.hits.get(h));
-            }
-            String notifTitle = "📰 " + hitLabel + " — " + (m.source.isEmpty() ? (isFr ? "Actualité" : "News") : m.source);
             int notifId = NEWS_ID_BASE + (hashString(m.titleKey) % NEWS_ID_SPAN);
-
-            PendingIntent contentIntent = buildLaunchIntent(context, notifId);
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_NEWS_ID)
-                .setSmallIcon(statusIcon)
-                .setColor(accentColor)
-                .setContentTitle(notifTitle)
-                .setContentText(m.title)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(m.title).setSummaryText(summaryLabel))
-                .setSubText(summaryLabel)
-                .setGroup(GROUP_NEWS)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
-                .setContentIntent(contentIntent);
-            if (largeIcon != null) {
-                builder.setLargeIcon(largeIcon);
-            }
-
-            try {
-                nm.notify(notifId, builder.build());
-            } catch (SecurityException se) {
-                Log.w(TAG, "Notification permission missing: " + se.getMessage());
+            boolean ok = postSingleNewsNotification(
+                context,
+                notifId,
+                m.title,
+                m.summary,
+                m.url,
+                m.coverUrl,
+                largeIcon
+            );
+            if (!ok) {
                 return;
             }
         }
@@ -289,14 +327,13 @@ public class BackgroundNewsJobService extends JobService {
         NotificationCompat.Builder summaryBuilder = new NotificationCompat.Builder(context, CHANNEL_NEWS_ID)
             .setSmallIcon(statusIcon)
             .setColor(accentColor)
-            .setContentTitle(isFr ? "📰 Actualités favoris" : "📰 Favorite News")
-            .setContentText(isFr ? "Actualités récentes liées à vos favoris" : "Latest news matching your favorites")
-            .setSubText(isFr ? "Actualités" : "News")
+            .setContentTitle(isFr ? "Actualités favoris" : "Favorite News")
+            .setContentText(isFr ? "Nouvelles annonces" : "New announcements")
             .setGroup(GROUP_NEWS)
             .setGroupSummary(true)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(buildLaunchIntent(context, NEWS_SUMMARY_ID));
+            .setContentIntent(buildLaunchIntent(context, NEWS_SUMMARY_ID, null));
         if (largeIcon != null) {
             summaryBuilder.setLargeIcon(largeIcon);
         }
@@ -308,12 +345,150 @@ public class BackgroundNewsJobService extends JobService {
         }
     }
 
-    private PendingIntent buildLaunchIntent(Context context, int requestCode) {
-        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        if (launch == null) {
-            launch = new Intent(context, MainActivity.class);
+    public static boolean postSingleNewsNotification(
+        Context context,
+        int notifId,
+        String rawTitle,
+        String rawSummary,
+        String rawArticleUrl,
+        String rawCoverUrl,
+        Bitmap fallbackLargeIcon
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
         }
-        launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+        String title = rawTitle == null ? "" : LEADING_ACTUALITES_PATTERN.matcher(rawTitle.trim()).replaceFirst("").trim();
+        if (title.isEmpty()) return true;
+        String briefSummary = buildBriefSummary(rawSummary, title, "");
+
+        ensureNewsChannel(context);
+        NotificationManagerCompat nm = NotificationManagerCompat.from(context);
+        int statusIcon = R.drawable.ic_stat_bell;
+        int accentColor = Color.parseColor("#EF4444");
+        Bitmap coverBitmap = fetchCoverBitmap(rawCoverUrl);
+        Bitmap largeIcon = coverBitmap != null
+            ? coverBitmap
+            : (fallbackLargeIcon != null
+                ? fallbackLargeIcon
+                : BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_notif_bell));
+
+        PendingIntent contentIntent = buildLaunchIntent(context, notifId, rawArticleUrl);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_NEWS_ID)
+            .setSmallIcon(statusIcon)
+            .setColor(accentColor)
+            .setContentTitle(title)
+            .setGroup(GROUP_NEWS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentIntent);
+
+        if (!briefSummary.isEmpty()) {
+            builder.setContentText(briefSummary);
+        }
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon);
+        }
+
+        if (coverBitmap != null) {
+            NotificationCompat.BigPictureStyle style = new NotificationCompat.BigPictureStyle()
+                .bigPicture(coverBitmap)
+                .bigLargeIcon((Bitmap) null)
+                .setBigContentTitle(title);
+            if (!briefSummary.isEmpty()) {
+                style.setSummaryText(briefSummary);
+            }
+            builder.setStyle(style);
+        } else if (!briefSummary.isEmpty()) {
+            builder.setStyle(
+                new NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(title)
+                    .bigText(briefSummary)
+            );
+        } else {
+            builder.setStyle(
+                new NotificationCompat.BigTextStyle()
+                    .bigText(title)
+            );
+        }
+
+        try {
+            nm.notify(notifId, builder.build());
+            return true;
+        } catch (SecurityException se) {
+            Log.w(TAG, "Notification permission missing: " + se.getMessage());
+            return false;
+        }
+    }
+
+    public static void postNewsGroupSummary(Context context, boolean isFr) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+        ensureNewsChannel(context);
+        NotificationManagerCompat nm = NotificationManagerCompat.from(context);
+        Bitmap largeIcon = BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_notif_bell);
+        NotificationCompat.Builder summaryBuilder = new NotificationCompat.Builder(context, CHANNEL_NEWS_ID)
+            .setSmallIcon(R.drawable.ic_stat_bell)
+            .setColor(Color.parseColor("#EF4444"))
+            .setContentTitle(isFr ? "Actualités favoris" : "Favorite News")
+            .setContentText(isFr ? "Nouvelles annonces" : "New announcements")
+            .setGroup(GROUP_NEWS)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(buildLaunchIntent(context, NEWS_SUMMARY_ID, null));
+        if (largeIcon != null) {
+            summaryBuilder.setLargeIcon(largeIcon);
+        }
+        try {
+            nm.notify(NEWS_SUMMARY_ID, summaryBuilder.build());
+        } catch (SecurityException se) {
+            Log.w(TAG, "Summary notification permission missing: " + se.getMessage());
+        }
+    }
+
+    private static boolean isQuoteOrWarrantSpam(String title) {
+        if (title == null || title.isEmpty()) return true;
+        return QUOTE_SPAM_PATTERN.matcher(title).find()
+            || ISIN_CODE_PATTERN.matcher(title).find();
+    }
+
+    public static String sanitizeHttpUrl(String rawUrl) {
+        if (rawUrl == null) return null;
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) return null;
+        try {
+            Uri uri = Uri.parse(trimmed);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isEmpty()) return null;
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return null;
+            return trimmed;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static PendingIntent buildLaunchIntent(Context context, int requestCode, String articleUrl) {
+        Intent launch = new Intent(context, MainActivity.class);
+        launch.setFlags(
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_NEW_TASK
+        );
+        String safeUrl = sanitizeHttpUrl(articleUrl);
+        if (safeUrl != null) {
+            launch.putExtra(EXTRA_ARTICLE_URL, safeUrl);
+        }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -321,7 +496,7 @@ public class BackgroundNewsJobService extends JobService {
         return PendingIntent.getActivity(context, requestCode, launch, flags);
     }
 
-    private void ensureNewsChannel(Context context) {
+    private static void ensureNewsChannel(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
@@ -401,6 +576,168 @@ public class BackgroundNewsJobService extends JobService {
             .replace("&apos;", "'");
         val = TAG_HTML_PATTERN.matcher(val).replaceAll(" ");
         return val.replaceAll("\\s+", " ").trim();
+    }
+
+    private static String extractXmlImage(String block) {
+        if (block == null || block.isEmpty()) return null;
+        List<String> candidates = new ArrayList<>();
+
+        Matcher mediaMatcher = MEDIA_IMG_PATTERN.matcher(block);
+        while (mediaMatcher.find()) {
+            String u = mediaMatcher.group(1);
+            if (u != null && !u.isEmpty()) candidates.add(u);
+        }
+
+        Matcher encMatcher = ENCLOSURE_PATTERN.matcher(block);
+        while (encMatcher.find()) {
+            String attrs = encMatcher.group(1);
+            if (attrs == null) continue;
+            Matcher urlM = ATTR_URL_PATTERN.matcher(attrs);
+            if (!urlM.find()) continue;
+            String u = urlM.group(1);
+            Matcher typeM = ATTR_TYPE_PATTERN.matcher(attrs);
+            boolean isImg = (typeM.find() && typeM.group(1) != null && typeM.group(1).toLowerCase(Locale.US).startsWith("image/"))
+                || (u != null && IMG_EXT_PATTERN.matcher(u).find());
+            if (isImg && u != null && !u.isEmpty()) candidates.add(u);
+        }
+
+        String decoded = block
+            .replaceAll("<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>", "$1")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'");
+        Matcher imgMatcher = IMG_SRC_PATTERN.matcher(decoded);
+        while (imgMatcher.find()) {
+            String u = imgMatcher.group(1);
+            if (u != null && !u.isEmpty()) candidates.add(u);
+        }
+
+        for (String raw : candidates) {
+            String cleaned = raw.replace("&amp;", "&").trim();
+            if (BAD_IMAGE_PATTERN.matcher(cleaned).find()) continue;
+            String safe = sanitizeHttpUrl(cleaned);
+            if (safe != null) return safe;
+        }
+        return null;
+    }
+
+    public static String buildBriefSummary(String rawSummary, String rawTitle, String rawSource) {
+        if (rawSummary == null) return "";
+        String summary = TAG_HTML_PATTERN.matcher(rawSummary).replaceAll(" ")
+            .replaceAll("(?i)^FinancialJuice:\\s*", "")
+            .replace("&nbsp;", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+        if (summary.length() < 20) return "";
+
+        String titleNorm = canonicalTitleKey(rawTitle == null ? "" : rawTitle);
+        String summaryNorm = canonicalTitleKey(summary);
+        if (summaryNorm.isEmpty()) return "";
+
+        String sourceNorm = rawSource == null ? "" : stripAccents(rawSource).toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim();
+        if (!sourceNorm.isEmpty() && summaryNorm.equals(sourceNorm)) return "";
+        if (!titleNorm.isEmpty()) {
+            if (summaryNorm.equals(titleNorm)) return "";
+            if (summaryNorm.startsWith(titleNorm)) {
+                String rem = summaryNorm.substring(titleNorm.length()).trim();
+                if (rem.isEmpty() || rem.equals(sourceNorm) || rem.length() < 22) {
+                    return "";
+                }
+            }
+            String titleTrim = rawTitle == null ? "" : rawTitle.trim();
+            if (titleTrim.length() >= 15 && summary.toLowerCase(Locale.US).startsWith(titleTrim.toLowerCase(Locale.US))) {
+                String tail = summary.substring(titleTrim.length()).replaceFirst("^[\\s–—:|\\-]+", "").trim();
+                if (tail.length() >= 25) {
+                    summary = tail;
+                }
+            }
+        }
+
+        if (summary.length() > MAX_BRIEF_SUMMARY_CHARS) {
+            int cut = summary.lastIndexOf(' ', MAX_BRIEF_SUMMARY_CHARS);
+            if (cut < MAX_BRIEF_SUMMARY_CHARS - 40) cut = MAX_BRIEF_SUMMARY_CHARS;
+            summary = summary.substring(0, cut).replaceAll("[,;:\\s\\-]+$", "") + "…";
+        }
+        return summary;
+    }
+
+    private static Bitmap fetchCoverBitmap(String rawUrl) {
+        String safeUrl = sanitizeHttpUrl(rawUrl);
+        if (safeUrl == null || BAD_IMAGE_PATTERN.matcher(safeUrl).find()) return null;
+
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(safeUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(6500);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36");
+            conn.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8");
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+
+            String finalUrl = conn.getURL() != null ? conn.getURL().toString() : safeUrl;
+            if (sanitizeHttpUrl(finalUrl) == null) return null;
+
+            String contentType = conn.getContentType();
+            if (contentType != null && !contentType.toLowerCase(Locale.US).startsWith("image/")) {
+                if (!IMG_EXT_PATTERN.matcher(finalUrl).find()) return null;
+            }
+
+            InputStream is = conn.getInputStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                total += read;
+                if (total > MAX_COVER_BYTES) return null;
+                baos.write(buf, 0, read);
+            }
+            is.close();
+            byte[] bytes = baos.toByteArray();
+            if (bytes.length < 512) return null;
+
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            if (bounds.outWidth < MIN_COVER_WIDTH || bounds.outHeight < MIN_COVER_HEIGHT) {
+                return null;
+            }
+
+            int sample = 1;
+            int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+            while (maxDim / sample > MAX_COVER_DIM) {
+                sample *= 2;
+            }
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            if (bmp == null) return null;
+
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            if (w > MAX_COVER_DIM || h > MAX_COVER_DIM) {
+                float scale = (float) MAX_COVER_DIM / Math.max(w, h);
+                int nw = Math.max(1, Math.round(w * scale));
+                int nh = Math.max(1, Math.round(h * scale));
+                Bitmap scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                if (scaled != bmp) bmp.recycle();
+                return scaled;
+            }
+            return bmp;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static long parseDateMs(String raw) {
@@ -675,15 +1012,19 @@ public class BackgroundNewsJobService extends JobService {
     private static final class ParsedMatch {
         final String titleKey;
         final String title;
+        final String summary;
         final String source;
         final String url;
+        final String coverUrl;
         final List<String> hits;
         final long pubMs;
-        ParsedMatch(String titleKey, String title, String source, String url, List<String> hits, long pubMs) {
+        ParsedMatch(String titleKey, String title, String summary, String source, String url, String coverUrl, List<String> hits, long pubMs) {
             this.titleKey = titleKey;
             this.title = title;
+            this.summary = summary;
             this.source = source;
             this.url = url;
+            this.coverUrl = coverUrl;
             this.hits = hits;
             this.pubMs = pubMs;
         }

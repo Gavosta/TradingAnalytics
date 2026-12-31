@@ -116,6 +116,15 @@ interface BackgroundAlertsNativePlugin {
     seenKeys: string[];
     seenTokens: Array<{ sentAt: number; tokens: string[] }>;
   }>;
+  showNewsNotification(options: {
+    id: number;
+    title: string;
+    summary: string;
+    url: string;
+    coverUrl: string;
+    language: 'fr' | 'en';
+    postSummary: boolean;
+  }): Promise<{ shown: boolean }>;
 }
 
 const BackgroundAlertsNative = registerPlugin<BackgroundAlertsNativePlugin>('BackgroundAlerts');
@@ -133,6 +142,7 @@ const NEWS_MAX_AGE_FOR_ALERT_MS = 6 * 3600_000; // Never fire live alerts for ar
 
 let channelsReady = false;
 let groupListenerAttached = false;
+let actionListenerAttached = false;
 let lastNotificationLanguage: 'fr' | 'en' = 'fr';
 let isSyncingNews = false;
 let lastMacroScheduleSignature = '';
@@ -185,6 +195,109 @@ function hashString(input: string): number {
     h = Math.imul(h, 16777619);
   }
   return Math.abs(h >>> 0);
+}
+
+const QUOTE_SPAM_REGEX =
+  /cours\s+action\s+.*cotation\s+bourse|stock\s+price\s+today|live\s+quote|cotation\s+en\s+direct|\bwarrants?\b|\bdwrt\b|\bboerse\s+(?:stuttgart|frankfurt|xetra)\b|\bturbo\s+(?:call|put|infini|illimit[eé])\b|\bcertificat\s+(?:bonus|discount|capped|turbo|100%)\b|\bbourse\s+direct\b.*\bcotation\b|\s-\s*cotation\s+[a-z0-9]/i;
+const ISIN_CODE_REGEX = /(?:^|[^A-Z0-9])[A-Z]{2}[0-9][A-Z0-9]{8}[0-9](?:$|[^A-Z0-9])/;
+
+function cleanHeadline(rawTitle: string): string {
+  return String(rawTitle || '')
+    .replace(/^actualit[eé]s?\s+(?=[A-Z0-9])/i, '')
+    .trim();
+}
+
+function isQuoteOrWarrantSpam(rawTitle: string): boolean {
+  const title = String(rawTitle || '').trim();
+  if (!title) return true;
+  return QUOTE_SPAM_REGEX.test(title) || ISIN_CODE_REGEX.test(title);
+}
+
+function sanitizeHttpUrl(rawUrl?: string): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function openArticleUrl(rawUrl?: string): void {
+  const safeUrl = sanitizeHttpUrl(rawUrl);
+  if (!safeUrl || typeof window === 'undefined') return;
+  try {
+    if (window.electronApp?.openExternal) {
+      void window.electronApp.openExternal(safeUrl);
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = safeUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } catch {
+    // ignore navigation errors inside restricted webviews
+  }
+}
+
+const BAD_COVER_REGEX = /pixel|1x1|spacer|favicon|avatar|badge|logo|sprite|\.svg(\?|$)|\.gif(\?|$)/i;
+
+function sanitizeCoverUrl(rawUrl?: string | null): string | null {
+  const safe = sanitizeHttpUrl(rawUrl || undefined);
+  if (!safe || BAD_COVER_REGEX.test(safe)) return null;
+  return safe;
+}
+
+function buildBriefSummary(rawSummary?: string, rawTitle?: string, rawSource?: string): string {
+  if (!rawSummary || typeof rawSummary !== 'string') return '';
+  let summary = rawSummary
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/^FinancialJuice:\s*/i, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (summary.length < 20) return '';
+
+  const titleNorm = canonicalTitleKey(rawTitle || '');
+  const summaryNorm = canonicalTitleKey(summary);
+  if (!summaryNorm) return '';
+
+  const sourceNorm = String(rawSource || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (sourceNorm && summaryNorm === sourceNorm) return '';
+
+  if (titleNorm) {
+    if (summaryNorm === titleNorm) return '';
+    if (summaryNorm.startsWith(titleNorm)) {
+      const rem = summaryNorm.slice(titleNorm.length).trim();
+      if (!rem || rem === sourceNorm || rem.length < 22) return '';
+    }
+    const titleTrim = String(rawTitle || '').trim();
+    if (titleTrim.length >= 15 && summary.toLowerCase().startsWith(titleTrim.toLowerCase())) {
+      const tail = summary.slice(titleTrim.length).replace(/^[\s–—:|\-]+/, '').trim();
+      if (tail.length >= 25) summary = tail;
+    }
+  }
+
+  const maxChars = 180;
+  if (summary.length > maxChars) {
+    let cut = summary.lastIndexOf(' ', maxChars);
+    if (cut < maxChars - 40) cut = maxChars;
+    summary = summary.slice(0, cut).replace(/[,;:\s\-]+$/, '') + '…';
+  }
+  return summary;
 }
 
 function canonicalTitleKey(rawTitle: string): string {
@@ -408,6 +521,19 @@ export async function ensureNotificationChannels(): Promise<void> {
       });
     } catch {
       groupListenerAttached = false;
+    }
+  }
+  if (!actionListenerAttached) {
+    actionListenerAttached = true;
+    try {
+      await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+        const extra = event?.notification?.extra;
+        if (extra?.type === 'news' && typeof extra?.url === 'string') {
+          openArticleUrl(extra.url);
+        }
+      });
+    } catch {
+      actionListenerAttached = false;
     }
   }
 }
@@ -1183,6 +1309,9 @@ export async function notifyFavoriteNews(
       const pubMs = Date.parse(item.time_published || '');
       if (Number.isFinite(pubMs) && now - pubMs > NEWS_MAX_AGE_FOR_ALERT_MS) continue;
 
+      // Skip warrant / ISIN / cotation listing spam
+      if (isQuoteOrWarrantSpam(item.title)) continue;
+
       // Skip near-duplicate syndicated headlines (persisted across app restarts)
       const tokens = tokenizeTitle(item.title);
       if (isNearDuplicateTokens(tokens, now)) continue;
@@ -1205,20 +1334,53 @@ export async function notifyFavoriteNews(
     if (newMatches.length === 0) return 0;
     const toSend = newMatches.slice(0, 3);
     const isFr = language === 'fr';
-    const summaryLabel = isFr ? 'Actualités favoris' : 'Favorite News';
 
     if (Capacitor.isNativePlatform()) {
       try {
         await ensureNotificationChannels();
-        const notifications: ScheduleOptions['notifications'] = toSend.map(({ item, labels, titleKey }) => {
+
+        // On Android, prefer native BigPictureStyle helper so cover images render cleanly with no source or subtitle
+        if (Capacitor.getPlatform() === 'android') {
+          let nativeOk = true;
+          let sentCount = 0;
+          for (let i = 0; i < toSend.length; i++) {
+            const { item, titleKey } = toSend[i];
+            const deterministicId = NEWS_ID_BASE + (hashString(titleKey) % NEWS_ID_SPAN);
+            const headline = cleanHeadline(item.title);
+            const briefSummary = buildBriefSummary(item.summary, headline, item.source);
+            const safeUrl = sanitizeHttpUrl(item.url) || '';
+            const safeCoverUrl = sanitizeCoverUrl(item.banner_image) || '';
+            try {
+              const res = await BackgroundAlertsNative.showNewsNotification({
+                id: deterministicId,
+                title: headline,
+                summary: briefSummary,
+                url: safeUrl,
+                coverUrl: safeCoverUrl,
+                language,
+                postSummary: i === toSend.length - 1,
+              });
+              if (res?.shown) sentCount++;
+            } catch {
+              nativeOk = false;
+              break;
+            }
+          }
+          if (nativeOk) return sentCount;
+        }
+
+        const notifications: ScheduleOptions['notifications'] = toSend.map(({ item, titleKey }) => {
           // Deterministic ID per article headline prevents Android from stacking duplicates
           const deterministicId = NEWS_ID_BASE + (hashString(titleKey) % NEWS_ID_SPAN);
+          const headline = cleanHeadline(item.title);
+          const briefSummary = buildBriefSummary(item.summary, headline, item.source);
+          const safeUrl = sanitizeHttpUrl(item.url);
+          const safeCoverUrl = sanitizeCoverUrl(item.banner_image);
           return {
             id: deterministicId,
-            title: `📰 ${labels.slice(0, 2).join(' · ')} — ${item.source || (isFr ? 'Actualité' : 'News')}`,
-            body: item.title,
-            largeBody: item.title,
-            summaryText: summaryLabel,
+            title: headline,
+            body: briefSummary,
+            largeBody: briefSummary || headline,
             smallIcon: NOTIF_SMALL_ICON,
             largeIcon: NOTIF_LARGE_ICON,
             iconColor: NOTIF_ICON_COLOR,
@@ -1226,19 +1388,17 @@ export async function notifyFavoriteNews(
             group: GROUP_NEWS,
             threadIdentifier: GROUP_NEWS,
             autoCancel: true,
+            attachments: safeCoverUrl ? [{ id: 'cover', url: safeCoverUrl }] : undefined,
             schedule: { at: new Date(Date.now() + 800) },
-            extra: { type: 'news', url: item.url },
+            extra: { type: 'news', url: safeUrl || '' },
           };
         });
 
         // Separate group summary so Android One UI displays Favorite News apart from Macro Calendar
         notifications.push({
           id: NEWS_SUMMARY_ID,
-          title: isFr ? '📰 Actualités favoris' : '📰 Favorite News',
-          body: isFr
-            ? 'Actualités récentes liées à vos favoris'
-            : 'Latest news matching your favorites',
-          summaryText: isFr ? 'Actualités' : 'News',
+          title: isFr ? 'Actualités favoris' : 'Favorite News',
+          body: isFr ? 'Nouvelles annonces' : 'New announcements',
           smallIcon: NOTIF_SMALL_ICON,
           largeIcon: NOTIF_LARGE_ICON,
           iconColor: NOTIF_ICON_COLOR,
@@ -1259,13 +1419,24 @@ export async function notifyFavoriteNews(
     }
 
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      toSend.forEach(({ item, labels, titleKey }) => {
+      toSend.forEach(({ item, titleKey }) => {
         try {
-          new Notification(`📰 ${labels.slice(0, 2).join(' · ')} — ${item.source || 'News'}`, {
-            body: item.title,
+          const headline = cleanHeadline(item.title);
+          const briefSummary = buildBriefSummary(item.summary, headline, item.source);
+          const safeCoverUrl = sanitizeCoverUrl(item.banner_image);
+          const notifOptions: NotificationOptions & { image?: string } = {
+            body: briefSummary,
             icon: WEB_NOTIF_ICON,
             tag: `news-${hashString(titleKey)}`,
-          });
+          };
+          if (safeCoverUrl) {
+            notifOptions.image = safeCoverUrl;
+          }
+          const notif = new Notification(headline, notifOptions);
+          notif.onclick = () => {
+            openArticleUrl(item.url);
+            notif.close();
+          };
         } catch {
           // ignore Web Notification failures inside restricted iframes
         }

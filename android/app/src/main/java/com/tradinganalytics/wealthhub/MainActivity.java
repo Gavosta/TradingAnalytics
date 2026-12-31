@@ -1,7 +1,9 @@
 package com.tradinganalytics.wealthhub;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -60,6 +62,31 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
                 return WindowInsetsCompat.CONSUMED;
             });
             ViewCompat.requestApplyInsets(contentView);
+        }
+
+        decorView.post(() -> handleArticleIntent(getIntent()));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleArticleIntent(intent);
+    }
+
+    private void handleArticleIntent(Intent intent) {
+        if (intent == null) return;
+        String rawUrl = intent.getStringExtra(BackgroundNewsJobService.EXTRA_ARTICLE_URL);
+        if (rawUrl == null) return;
+        intent.removeExtra(BackgroundNewsJobService.EXTRA_ARTICLE_URL);
+        String safeUrl = BackgroundNewsJobService.sanitizeHttpUrl(rawUrl);
+        if (safeUrl == null) return;
+        try {
+            Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl));
+            viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(viewIntent);
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException e) {
+            Log.w("MainActivity", "Unable to open article URL: " + e.getMessage());
         }
     }
 

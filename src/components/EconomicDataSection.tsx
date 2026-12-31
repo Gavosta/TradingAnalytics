@@ -627,10 +627,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
     });
   };
 
-  const selectAllImpacts = () => {
-    setSelectedImpacts(['FORT', 'MOYEN', 'FAIBLE']);
-  };
-
   const toggleCurrency = (curr: string) => {
     if (curr === 'ALL') {
       setSelectedCurrencies(['ALL']);
@@ -807,19 +803,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
             </span>
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
-                onClick={selectAllImpacts}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold border transition-all ${
-                  selectedImpacts.length === 3
-                    ? 'bg-slate-750 text-cyan-300 border-cyan-500/50 shadow-sm'
-                    : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
-                }`}
-                title={language === 'fr' ? 'Afficher tous les niveaux d\'impact (Fort + Moyen + Faible)' : 'Show all impact levels (High + Medium + Low)'}
-              >
-                {selectedImpacts.length === 3 && <Check className="w-3 h-3 stroke-[3]" />}
-                <span>⭐ {language === 'fr' ? 'TOUT (Fort + Moy + Faible)' : 'ALL (High + Med + Low)'}</span>
-              </button>
-
-              <button
                 onClick={() => toggleImpact('FORT')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   selectedImpacts.includes('FORT')
@@ -827,7 +810,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                     : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
                 }`}
               >
-                {selectedImpacts.includes('FORT') && <Check className="w-3 h-3 stroke-[2.5]" />}
+                {selectedImpacts.includes('FORT') ? <Check className="w-3 h-3 stroke-[2.5]" /> : <span className="w-2 h-2 rounded-full bg-rose-500/60" />}
                 <span>{language === 'fr' ? 'Fort' : 'High'}</span>
               </button>
 
@@ -835,11 +818,11 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 onClick={() => toggleImpact('MOYEN')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   selectedImpacts.includes('MOYEN')
-                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    ? 'bg-orange-500/15 text-orange-300 border-orange-500/40'
                     : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
                 }`}
               >
-                {selectedImpacts.includes('MOYEN') && <Check className="w-3 h-3 stroke-[2.5]" />}
+                {selectedImpacts.includes('MOYEN') ? <Check className="w-3 h-3 stroke-[2.5]" /> : <span className="w-2 h-2 rounded-full bg-orange-500/60" />}
                 <span>{language === 'fr' ? 'Moyen' : 'Medium'}</span>
               </button>
 
@@ -847,11 +830,11 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                 onClick={() => toggleImpact('FAIBLE')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   selectedImpacts.includes('FAIBLE')
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    ? 'bg-yellow-400/15 text-yellow-300 border-yellow-400/40'
                     : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
                 }`}
               >
-                {selectedImpacts.includes('FAIBLE') && <Check className="w-3 h-3 stroke-[2.5]" />}
+                {selectedImpacts.includes('FAIBLE') ? <Check className="w-3 h-3 stroke-[2.5]" /> : <span className="w-2 h-2 rounded-full bg-yellow-400/60" />}
                 <span>{language === 'fr' ? 'Faible' : 'Low'}</span>
               </button>
             </div>
@@ -894,7 +877,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
             />
           </div>
         </div>
-
         {/* Selected Day Active Filter Chip */}
         {selectedDay && (
           <div className="flex items-center gap-2 pt-1 border-t border-slate-800/60">
@@ -1018,13 +1000,13 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                         )}
                         {medCount > 0 && (
                           <span
-                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-amber-500"
+                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-orange-500"
                             title={language === 'fr' ? `${medCount} Impact Moyen` : `${medCount} Medium Impact`}
                           />
                         )}
                         {lowCount > 0 && (
                           <span
-                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500"
+                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-yellow-400"
                             title={language === 'fr' ? `${lowCount} Faible Impact` : `${lowCount} Low Impact`}
                           />
                         )}
@@ -1251,15 +1233,15 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                                       evt.impact === 'FORT'
                                         ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                                         : evt.impact === 'MOYEN'
-                                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                        ? 'bg-orange-500/15 text-orange-300 border-orange-500/30'
+                                        : 'bg-yellow-400/15 text-yellow-300 border-yellow-400/30'
                                     }`}
                                   >
                                     {evt.impact === 'FORT'
                                       ? (language === 'fr' ? '🔴 Impact Fort' : '🔴 High Impact')
                                       : evt.impact === 'MOYEN'
                                       ? (language === 'fr' ? '🟠 Impact Moyen' : '🟠 Medium Impact')
-                                      : (language === 'fr' ? '🟢 Faible' : '🟢 Low Impact')}
+                                      : (language === 'fr' ? '🟡 Faible' : '🟡 Low Impact')}
                                   </span>
 
                                   <span

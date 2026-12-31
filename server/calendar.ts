@@ -227,29 +227,121 @@ export function registerCalendarRoutes(app: Express): void {
         let matchedActual = ffEvt.actual ? String(ffEvt.actual) : "";
 
         if (!matchedActual && tvMapped.length > 0 && !Number.isNaN(ffTimeMs)) {
-          let bestScore = 0;
-          let bestActual = "";
-          for (const tvEvt of tvMapped) {
-            if (tvEvt.country !== ffCurr || !tvEvt.actual) continue;
-            const tvTimeMs = new Date(tvEvt.date).getTime();
-            if (Number.isNaN(tvTimeMs) || Math.abs(tvTimeMs - ffTimeMs) > 20 * 60_000) continue;
+          const titleLower = String(ffEvt.title || "").toLowerCase();
+          const parseNum = (s: string) => {
+            const n = parseFloat(String(s || "").replace(/[^0-9.-]/g, ""));
+            return Number.isFinite(n) ? n : null;
+          };
+          const ffPrevNum = parseNum(ffEvt.previous);
+          const ffFcNum = parseNum(ffEvt.forecast);
 
-            const tvTokens = normalizeTitleTokens(tvEvt.title);
-            const overlap = ffTokens.filter((t) =>
-              tvTokens.some((tt) => tt.includes(t) || t.includes(tt))
-            ).length;
-            const prevMatch =
-              ffEvt.previous &&
-              tvEvt.previous &&
-              ffEvt.previous.replace(/[^0-9.-]/g, "") === tvEvt.previous.replace(/[^0-9.-]/g, "");
-            const score = overlap * 2 + (prevMatch ? 2 : 0);
-            if (score > bestScore) {
-              bestScore = score;
-              bestActual = tvEvt.actual;
+          // Skip matching for reports/speeches that don't have a single scalar actual value
+          const skipScalarMatch =
+            titleLower.includes("speaks") ||
+            titleLower.includes("minutes") ||
+            titleLower.includes("summary of opinions") ||
+            titleLower.includes("statistical bulletin") ||
+            titleLower.includes("bank holiday");
+
+          if (!skipScalarMatch) {
+            const expandAliases = (raw: string): string[] => {
+              const s = raw.toLowerCase();
+              const extra: string[] = [];
+              if (s.includes("crude oil inventories")) extra.push("crude", "oil", "stocks", "change");
+              if (s.includes("natural gas storage")) extra.push("natural", "gas", "stocks", "change");
+              if (s.includes("unemployment claims")) extra.push("initial", "jobless", "claims");
+              if (s.includes("wholesale inventories")) extra.push("wholesale", "inventories");
+              if (s.includes("goods trade balance")) extra.push("goods", "trade", "balance");
+              return Array.from(new Set([...normalizeTitleTokens(s), ...extra]));
+            };
+
+            const DISQUALIFIERS = new Set([
+              "cushing", "continuing", "4-week", "imports", "exports", "refinery",
+              "utilization", "distillate", "gasoline", "heating", "ethanol", "runs",
+              "production", "usda", "beef", "corn", "soybean", "pork", "wheat", "cotton",
+              "auction", "bill", "next", "gross", "total", "ex-food", "ex-energy",
+            ]);
+
+            const ffExpanded = expandAliases(titleLower);
+            const ffPeriod = titleLower.includes("m/m")
+              ? "mom"
+              : titleLower.includes("y/y")
+              ? "yoy"
+              : titleLower.includes("q/q")
+              ? "qoq"
+              : "";
+
+            let bestScore = -999;
+            let bestActual = "";
+            for (const tvEvt of tvMapped) {
+              if (tvEvt.country !== ffCurr || !tvEvt.actual) continue;
+              const tvTimeMs = new Date(tvEvt.date).getTime();
+              if (Number.isNaN(tvTimeMs) || Math.abs(tvTimeMs - ffTimeMs) > 20 * 60_000) continue;
+
+              const tvLower = tvEvt.title.toLowerCase();
+              const tvTokens = normalizeTitleTokens(tvLower);
+              const tvPeriod = tvLower.includes("mom")
+                ? "mom"
+                : tvLower.includes("yoy")
+                ? "yoy"
+                : tvLower.includes("qoq")
+                ? "qoq"
+                : "";
+
+              if (ffPeriod && tvPeriod && ffPeriod !== tvPeriod) continue;
+
+              // Exact token overlap
+              const overlap = ffExpanded.filter((t) => tvTokens.includes(t)).length;
+              if (overlap < 2 && !titleLower.includes("cpi") && !titleLower.includes("hpi")) continue;
+
+              // Penalize sub-component qualifiers not present in FF title
+              let penalty = 0;
+              for (const q of DISQUALIFIERS) {
+                if (tvLower.includes(q) && !titleLower.includes(q)) {
+                  penalty += 6;
+                }
+              }
+
+              // Bonus for close numeric previous / forecast match (handles rounding like 0.8M vs 0.828M)
+              let numBonus = 0;
+              const tvPrevNum = parseNum(tvEvt.previous);
+              const tvFcNum = parseNum(tvEvt.forecast);
+              if (ffPrevNum !== null && tvPrevNum !== null) {
+                const tol = Math.max(Math.abs(ffPrevNum) * 0.08, 0.15);
+                if (Math.abs(ffPrevNum - tvPrevNum) <= tol) numBonus += 4;
+                else if (Math.abs(ffPrevNum - tvPrevNum) <= tol * 3) numBonus += 1;
+              }
+              if (ffFcNum !== null && tvFcNum !== null) {
+                const tol = Math.max(Math.abs(ffFcNum) * 0.08, 0.15);
+                if (Math.abs(ffFcNum - tvFcNum) <= tol) numBonus += 3;
+              }
+
+              // Explicit headline bonus for well-known FF names
+              if (titleLower.includes("unemployment claims") && tvLower.includes("initial jobless claims")) {
+                numBonus += 8;
+              }
+              if (titleLower.includes("crude oil inventories") && tvLower === "eia crude oil stocks change") {
+                numBonus += 8;
+              }
+              if (titleLower.includes("natural gas storage") && tvLower === "eia natural gas stocks change") {
+                numBonus += 8;
+              }
+              if (titleLower.includes("s&p/cs") && tvLower.includes("case-shiller") && tvLower.includes("20")) {
+                numBonus += 8;
+              }
+              if (titleLower === "hpi m/m" && tvLower.includes("house price index") && tvLower.includes("mom")) {
+                numBonus += 6;
+              }
+
+              const score = overlap * 2 + numBonus - penalty;
+              if (score > bestScore) {
+                bestScore = score;
+                bestActual = tvEvt.actual;
+              }
             }
-          }
-          if (bestScore >= 2) {
-            matchedActual = bestActual;
+            if (bestScore >= 5) {
+              matchedActual = bestActual;
+            }
           }
         }
 

@@ -524,14 +524,21 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
   }, [eventsMatchingFilters, selectedDay, quickPeriod, weekRanges, activeMonthObj.value]);
 
   // Group filtered events chronologically by weekday/date (e.g., Lundi 4 mai, Mardi 5 mai, ...)
-  const [collapsedDays, setCollapsedDays] = useState<Set<string>>(() => new Set());
+  // Past days default to collapsed; user clicks toggle overrides cleanly.
+  const [dayToggleOverrides, setDayToggleOverrides] = useState<Record<string, boolean>>({});
+  const isDayCollapsed = (dateIso: string) => {
+    if (selectedDay === dateIso) return false;
+    if (Object.prototype.hasOwnProperty.call(dayToggleOverrides, dateIso)) {
+      return dayToggleOverrides[dateIso];
+    }
+    return dateIso < todayIsoStr;
+  };
   const toggleDayCollapsed = (dateIso: string) => {
-    setCollapsedDays((prev) => {
-      const next = new Set(prev);
-      if (next.has(dateIso)) next.delete(dateIso);
-      else next.add(dateIso);
-      return next;
-    });
+    const currentlyCollapsed = isDayCollapsed(dateIso);
+    setDayToggleOverrides((prev) => ({
+      ...prev,
+      [dateIso]: !currentlyCollapsed,
+    }));
   };
 
   const groupedEventsByDay = useMemo(() => {
@@ -973,7 +980,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                     isSelectedDay
                       ? 'bg-slate-800 border-emerald-400 shadow-md ring-2 ring-emerald-500/20'
                       : cell.isToday
-                      ? 'bg-slate-850 border-cyan-400/80 shadow-sm'
+                      ? 'bg-emerald-500/15 border-emerald-400/70 hover:bg-emerald-500/20 shadow-sm'
                       : hasEvents
                       ? 'bg-slate-950/90 border-slate-800 hover:border-slate-700 hover:bg-slate-850/60'
                       : 'bg-slate-950/40 border-slate-850/60 opacity-60 hover:opacity-100'
@@ -983,7 +990,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                     <span
                       className={`text-[11px] sm:text-xs font-bold font-mono ${
                         cell.isToday
-                          ? 'text-cyan-300 font-extrabold'
+                          ? 'text-emerald-300 font-extrabold'
                           : isSelectedDay
                           ? 'text-emerald-300'
                           : 'text-slate-300'
@@ -993,7 +1000,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                     </span>
 
                     {cell.isToday && (
-                      <span className="hidden sm:inline text-[9px] font-bold px-1 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                      <span className="hidden sm:inline text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                         {language === 'fr' ? 'Auj.' : 'Today'}
                       </span>
                     )}
@@ -1111,34 +1118,41 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
               <div>
                 {groupedEventsByDay.map((group) => {
-                  const isCollapsed = collapsedDays.has(group.dateIso);
+                  const isCollapsed = isDayCollapsed(group.dateIso);
                   return (
-                    <div key={group.dateIso} className="border-b border-slate-800 last:border-b-0">
+                    <div
+                      key={group.dateIso}
+                      className={`border-b last:border-b-0 ${
+                        group.isToday
+                          ? 'border-emerald-500/35 ring-1 ring-inset ring-emerald-500/25'
+                          : 'border-slate-800'
+                      }`}
+                    >
                       {/* Day Group Header */}
                       <button
                         type="button"
                         onClick={() => toggleDayCollapsed(group.dateIso)}
-                        className={`w-full px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border-b border-slate-800/70 ${
+                        className={`w-full px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border-b ${
                           group.isToday
-                            ? 'bg-emerald-500/10 hover:bg-emerald-500/15'
-                            : 'bg-slate-950/90 hover:bg-slate-850/80'
+                            ? 'bg-emerald-500/25 hover:bg-emerald-500/30 border-emerald-500/30'
+                            : 'bg-slate-950/90 hover:bg-slate-850/80 border-slate-800/70'
                         }`}
                       >
                         <div className="flex flex-wrap items-center gap-2 min-w-0">
                           {isCollapsed ? (
-                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            <ChevronRight className={`w-4 h-4 shrink-0 ${group.isToday ? 'text-emerald-300' : 'text-slate-400'}`} />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-cyan-400 shrink-0" />
+                            <ChevronDown className={`w-4 h-4 shrink-0 ${group.isToday ? 'text-emerald-300' : 'text-cyan-400'}`} />
                           )}
                           <span
                             className={`text-xs sm:text-sm font-extrabold tracking-wide ${
-                              group.isToday ? 'text-emerald-300' : 'text-slate-100'
+                              group.isToday ? 'text-emerald-200' : 'text-slate-100'
                             }`}
                           >
                             {group.label}
                           </span>
                           {group.isToday && (
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase">
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-200 border border-emerald-400/50 uppercase">
                               {language === 'fr' ? "Aujourd'hui" : 'Today'}
                             </span>
                           )}
@@ -1157,7 +1171,7 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
 
                       {/* Events for this Day */}
                       {!isCollapsed && (
-                        <div className="divide-y divide-slate-800/70">
+                        <div className={`divide-y ${group.isToday ? 'divide-emerald-500/20' : 'divide-slate-800/70'}`}>
                           {group.events.map((evt) => {
                             const isSelected = selectedEvent?.id === evt.id;
                             const formattedTime = evt.displayTime;
@@ -1166,14 +1180,24 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                                 key={evt.id}
                                 onClick={() => setSelectedEvent(evt)}
                                 className={`p-3.5 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                                  isSelected
+                                  group.isToday
+                                    ? isSelected
+                                      ? 'bg-emerald-500/25 border-l-4 border-emerald-400'
+                                      : 'bg-emerald-500/15 hover:bg-emerald-500/20'
+                                    : isSelected
                                     ? 'bg-slate-800/80 border-l-4 border-emerald-400'
                                     : 'hover:bg-slate-850/60'
                                 }`}
                               >
                                 {/* Left: Time & Event Details */}
                                 <div className="flex items-start gap-3">
-                                  <div className="flex items-center justify-center bg-slate-950 border border-slate-800 px-2.5 py-2 rounded-lg shrink-0 text-center min-w-[64px]">
+                                  <div
+                                    className={`flex items-center justify-center border px-2.5 py-2 rounded-lg shrink-0 text-center min-w-[64px] ${
+                                      group.isToday
+                                        ? 'bg-emerald-950/90 border-emerald-500/40'
+                                        : 'bg-slate-950 border-slate-800'
+                                    }`}
+                                  >
                                     <span className="text-xs font-bold text-emerald-400 font-mono">
                                       {formattedTime}
                                     </span>

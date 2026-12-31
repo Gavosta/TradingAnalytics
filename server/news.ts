@@ -1,8 +1,147 @@
 import type { Express } from "express";
 
 const NEWS_CACHE_TTL_MS = 45_000;
+const YAHOO_SEARCH_CACHE_TTL_MS = 3 * 60_000;
+const OG_HIT_TTL_MS = 6 * 3600_000;
+const OG_MISS_TTL_MS = 30 * 60_000;
+const OG_CACHE_MAX_SIZE = 600;
+const OG_MAX_ENRICH_PER_REQUEST = 24;
+const OG_ENRICH_CONCURRENCY = 6;
+const OG_MAX_BYTES = 65_536;
 const RSS_CONCURRENCY = 8;
 const liveNewsCacheByLang: Record<string, { items: any[]; syncedAt: string; timestamp: number }> = {};
+const yahooSearchCache = new Map<string, { items: any[]; timestamp: number }>();
+const ogImageCache = new Map<string, { url: string | null; expiresAt: number }>();
+
+const OG_ALLOWED_HOSTS = [
+  "cnbc.com",
+  "cryptoast.fr",
+  "finance.yahoo.com",
+  "marketwatch.com",
+  "wsj.com",
+  "ft.com",
+  "bbc.com",
+  "bbc.co.uk",
+  "cointelegraph.com",
+  "decrypt.co",
+  "journalducoin.com",
+  "bitcoinist.com",
+  "lapresse.ca",
+  "lemonde.fr",
+  "lefigaro.fr",
+  "bfmtv.com",
+  "lalibre.be",
+  "ici.radio-canada.ca",
+  "tvanouvelles.ca",
+];
+
+function isOgAllowedUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return OG_ALLOWED_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+  } catch {
+    return false;
+  }
+}
+
+function setOgCache(articleUrl: string, imageUrl: string | null): void {
+  if (ogImageCache.size >= OG_CACHE_MAX_SIZE) {
+    const oldestKey = ogImageCache.keys().next().value;
+    if (oldestKey !== undefined) ogImageCache.delete(oldestKey);
+  }
+  ogImageCache.set(articleUrl, {
+    url: imageUrl,
+    expiresAt: Date.now() + (imageUrl ? OG_HIT_TTL_MS : OG_MISS_TTL_MS),
+  });
+}
+
+function extractOgImageFromHtml(html: string): string | null {
+  const patterns = [
+    /<meta\b[^>]+(?:property|name)=["'](?:og:image:secure_url|og:image|twitter:image:src|twitter:image)["'][^>]+content=["']([^"']+)["']/i,
+    /<meta\b[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image:secure_url|og:image|twitter:image:src|twitter:image)["']/i,
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (!m?.[1]) continue;
+    let url = m[1].replace(/&amp;/g, "&").trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    if (/content-media\.investing\.com/i.test(url)) continue;
+    if (/(pixel|tracker|spacer|1x1|favicon|sad-panda|default[-_]?(?:og|share|social)|placeholder|doubleclick)/i.test(url)) {
+      continue;
+    }
+    if (url.startsWith("http://")) url = url.replace(/^http:\/\//i, "https://");
+    return url;
+  }
+  return null;
+}
+
+async function fetchOgImage(articleUrl: string): Promise<string | null> {
+  const cached = ogImageCache.get(articleUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+  if (!isOgAllowedUrl(articleUrl)) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(articleUrl, {
+      redirect: "follow",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      setOgCache(articleUrl, null);
+      return null;
+    }
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.toLowerCase().includes("html")) {
+      setOgCache(articleUrl, null);
+      return null;
+    }
+
+    let html = "";
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let totalBytes = 0;
+      while (totalBytes < OG_MAX_BYTES) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        totalBytes += value.byteLength;
+        html += decoder.decode(value, { stream: true });
+        const found = extractOgImageFromHtml(html);
+        if (found) {
+          reader.cancel().catch(() => {});
+          setOgCache(articleUrl, found);
+          return found;
+        }
+        if (/<\/head>/i.test(html)) {
+          reader.cancel().catch(() => {});
+          break;
+        }
+      }
+      html += decoder.decode();
+    } else {
+      html = (await res.text()).slice(0, OG_MAX_BYTES);
+    }
+
+    const imageUrl = extractOgImageFromHtml(html);
+    setOgCache(articleUrl, imageUrl);
+    return imageUrl;
+  } catch {
+    setOgCache(articleUrl, null);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -33,6 +172,12 @@ function decodeXmlEntities(str: string): string {
   return str
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&")
+    .replace(/&nbsp;|&#160;|&#xA0;/gi, " ")
+    .replace(/&rsquo;|&lsquo;/gi, "'")
+    .replace(/&rdquo;|&ldquo;/gi, '"')
+    .replace(/&ndash;/gi, "-")
+    .replace(/&mdash;/gi, "—")
+    .replace(/&hellip;/gi, "...")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -174,6 +319,144 @@ function parseRssDate(raw: string): Date {
   return new Date(s);
 }
 
+function pickYahooThumbnailUrl(thumbnail: any): string | null {
+  const resolutions = Array.isArray(thumbnail?.resolutions) ? thumbnail.resolutions : [];
+  if (resolutions.length === 0) return null;
+  const usable = resolutions
+    .filter((r: any) => typeof r?.url === "string" && /^https?:\/\//i.test(r.url))
+    .map((r: any) => ({
+      url: String(r.url).replace(/^http:\/\//i, "https://").trim(),
+      width: Number(r.width) || 0,
+      height: Number(r.height) || 0,
+      tag: String(r.tag || "").toLowerCase(),
+    }))
+    .filter((r: any) => !/(pixel|tracker|spacer|1x1|sad-panda)/i.test(r.url));
+  if (usable.length === 0) return null;
+
+  const medium = usable
+    .filter((r: any) => r.width >= 360 && r.width <= 1600)
+    .sort((a: any, b: any) => b.width - a.width);
+  if (medium.length > 0) return medium[0].url;
+
+  const original = usable.find((r: any) => r.tag === "original" || r.width >= 400);
+  if (original) return original.url;
+
+  const largest = usable.sort((a: any, b: any) => b.width - a.width)[0];
+  return largest && largest.width >= 200 ? largest.url : null;
+}
+
+function normalizeYahooTicker(sym: string): string {
+  const clean = String(sym || "").trim().toUpperCase();
+  if (clean === "^GSPC") return "US500";
+  if (clean === "^IXIC") return "NAS100";
+  if (clean === "^DJI") return "US30";
+  if (clean === "^FCHI") return "CAC40";
+  if (clean === "^GDAXI") return "GER40";
+  if (clean === "CL=F" || clean === "BZ=F") return "OIL";
+  if (clean === "GC=F") return "GOLD";
+  if (clean === "SI=F") return "SILVER";
+  if (clean === "EURUSD=X") return "EUR/USD";
+  if (clean === "BTC-USD") return "BTC";
+  if (clean === "ETH-USD") return "ETH";
+  if (clean === "SOL-USD") return "SOL";
+  return clean.replace(/=X$|-USD$/, "");
+}
+
+async function fetchYahooSearchNews(
+  query: string,
+  feedLang: "fr" | "en",
+  now: number,
+  maxAgeMs: number,
+  maxFutureMs: number
+): Promise<Array<any>> {
+  const cacheKey = `${feedLang}:${query.toLowerCase()}`;
+  const cachedEntry = yahooSearchCache.get(cacheKey);
+  if (cachedEntry && now - cachedEntry.timestamp < YAHOO_SEARCH_CACHE_TTL_MS) {
+    return cachedEntry.items.filter(
+      (item) => now - item._pubMs <= maxAgeMs && item._pubMs - now <= maxFutureMs
+    );
+  }
+
+  const yLang = feedLang === "fr" ? "fr-FR" : "en-US";
+  const yRegion = feedLang === "fr" ? "FR" : "US";
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+    query
+  )}&newsCount=20&quotesCount=0&lang=${yLang}&region=${yRegion}`;
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      Accept: "application/json",
+    },
+    signal:
+      typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+        ? AbortSignal.timeout(4800)
+        : undefined,
+  });
+  if (!res.ok) {
+    return cachedEntry ? cachedEntry.items : [];
+  }
+  const data = await res.json();
+  const news = Array.isArray(data?.news) ? data.news : [];
+  const items: Array<any> = [];
+
+  for (const n of news) {
+    const title = String(n?.title || "").trim();
+    const link = String(n?.link || "").trim();
+    const pubSec = Number(n?.providerPublishTime);
+    if (!title || !/^https?:\/\//i.test(link) || !Number.isFinite(pubSec) || pubSec <= 0) continue;
+    const pubMs = pubSec * 1000;
+    if (now - pubMs > maxAgeMs || pubMs - now > maxFutureMs) continue;
+
+    const publisher = String(n?.publisher || "").trim() || (feedLang === "fr" ? "Yahoo Finance FR" : "Yahoo Finance");
+    const bannerImage = pickYahooThumbnailUrl(n?.thumbnail);
+    const sent = inferNewsSentiment(title);
+    const related = Array.isArray(n?.relatedTickers)
+      ? n.relatedTickers.map((t: any) => normalizeYahooTicker(String(t))).filter(Boolean)
+      : [];
+    const detected = detectNewsTickers(title);
+    const tickers = Array.from(new Set([...related, ...detected])).slice(0, 6);
+    const displaySource = publisher.toLowerCase().includes("yahoo")
+      ? publisher
+      : `${publisher} · Yahoo Finance`;
+
+    const stableSlug = title
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 48);
+
+    items.push({
+      id: `yf-${n?.uuid || `${stableSlug}-${Math.floor(pubMs / 60000)}`}`,
+      title,
+      url: link,
+      time_published: new Date(pubMs).toISOString(),
+      authors: [publisher],
+      summary: title,
+      banner_image: bannerImage,
+      source: displaySource,
+      lang: feedLang,
+      overall_sentiment_score: sent.score,
+      overall_sentiment_label: sent.label,
+      ticker_sentiment: (tickers.length > 0 ? tickers : ["MARKET"]).map((t) => ({
+        ticker: t,
+        relevance_score: "0.9",
+        ticker_sentiment_score: String(sent.score),
+        ticker_sentiment_label: sent.label,
+      })),
+      _pubMs: pubMs,
+    });
+  }
+
+  items.sort((a, b) => b._pubMs - a._pubMs);
+  const finalItems = items.slice(0, 18);
+  if (finalItems.length > 0) {
+    yahooSearchCache.set(cacheKey, { items: finalItems, timestamp: now });
+  }
+  return finalItems;
+}
+
 const FRENCH_FEEDS = [
   {
     source: "Yahoo Finance FR",
@@ -225,7 +508,6 @@ const FRENCH_FEEDS = [
 ];
 
 const ENGLISH_FEEDS = [
-  { source: "Yahoo Finance", url: "https://finance.yahoo.com/news/rssindex" },
   {
     source: "Yahoo Finance",
     isAggregator: true,
@@ -329,7 +611,36 @@ export function registerNewsRoutes(app: Express): void {
       /cours\s+action\s+.*cotation\s+bourse|stock\s+price\s+today|live\s+quote|cotation\s+en\s+direct|\bwarrants?\b|\bdwrt\b|\bboerse\s+(?:stuttgart|frankfurt|xetra)\b|\bturbo\s+(?:call|put|infini|illimit[eé])\b|\bcertificat\s+(?:bonus|discount|capped|turbo|100%)\b|\bbourse\s+direct\b.*\bcotation\b|\s-\s*cotation\s+[a-z0-9]/i;
     const isinCodeRegex = /(?:^|[^A-Z0-9])[A-Z]{2}[0-9][A-Z0-9]{8}[0-9](?:$|[^A-Z0-9])/;
 
-    const results = await mapWithConcurrency(feeds, RSS_CONCURRENCY, async (feed: FeedEntry) => {
+    const yahooSearchTasks: Array<{ query: string; feedLang: "fr" | "en" }> = [];
+    if (lang === "fr" || lang === "all") {
+      yahooSearchTasks.push(
+        { query: "^FCHI", feedLang: "fr" },
+        { query: "NVDA", feedLang: "fr" }
+      );
+    }
+    if (lang === "en" || lang === "all") {
+      yahooSearchTasks.push(
+        { query: "^GSPC", feedLang: "en" },
+        { query: "^IXIC", feedLang: "en" },
+        { query: "CL=F", feedLang: "en" },
+        { query: "GC=F", feedLang: "en" },
+        { query: "EURUSD=X", feedLang: "en" },
+        { query: "bitcoin", feedLang: "en" }
+      );
+    }
+    if (tickersQuery) {
+      const extraTickers = tickersQuery
+        .split(",")
+        .map((s) => s.replace(/[^A-Za-z0-9.\-^=]/g, "").trim())
+        .filter(Boolean)
+        .slice(0, 3);
+      for (const t of extraTickers) {
+        yahooSearchTasks.push({ query: t, feedLang: preferredLang });
+      }
+    }
+
+    const [results, yahooResults] = await Promise.all([
+      mapWithConcurrency(feeds, RSS_CONCURRENCY, async (feed: FeedEntry) => {
       const fetchRes = await fetch(feed.url, {
         headers: {
           "User-Agent":
@@ -409,7 +720,12 @@ export function registerNewsRoutes(app: Express): void {
 
       parsed.sort((a, b) => b._pubMs - a._pubMs);
       return parsed.slice(0, 18);
-    });
+      }),
+      mapWithConcurrency(yahooSearchTasks, 2, (task) =>
+        fetchYahooSearchNews(task.query, task.feedLang, now, maxAgeMs, maxFutureMs)
+      ),
+    ]);
+    const combinedResults = [...yahooResults, ...results];
 
     const serverGenericWords = new Set([
       "les", "des", "une", "sur", "pour", "par", "avec", "dans", "plus", "son", "ses",
@@ -477,7 +793,7 @@ export function registerNewsRoutes(app: Express): void {
       }
     };
 
-    for (const r of results) {
+    for (const r of combinedResults) {
       if (r.status === "fulfilled" && Array.isArray(r.value)) {
         for (const item of r.value) {
           const titleKey = item.title
@@ -561,6 +877,21 @@ export function registerNewsRoutes(app: Express): void {
     }
 
     const cleanedItems = allItems.slice(0, 140).map(({ _pubMs, ...rest }) => rest);
+
+    // Enrich missing cover images using allowlisted OpenGraph og:image extraction (cached, fast timeout)
+    const ogTargets = cleanedItems
+      .filter((item) => !item.banner_image && isOgAllowedUrl(item.url))
+      .slice(0, OG_MAX_ENRICH_PER_REQUEST);
+
+    if (ogTargets.length > 0) {
+      await mapWithConcurrency(ogTargets, OG_ENRICH_CONCURRENCY, async (item) => {
+        const ogUrl = await fetchOgImage(item.url);
+        if (ogUrl) {
+          item.banner_image = ogUrl;
+        }
+      });
+    }
+
     const payload = {
       items: cleanedItems,
       lang,

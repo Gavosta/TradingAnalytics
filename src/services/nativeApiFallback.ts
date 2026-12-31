@@ -409,6 +409,12 @@ function decodeXmlEntities(str: string): string {
   return str
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/&amp;/g, '&')
+    .replace(/&nbsp;|&#160;|&#xA0;/gi, ' ')
+    .replace(/&rsquo;|&lsquo;/gi, "'")
+    .replace(/&rdquo;|&ldquo;/gi, '"')
+    .replace(/&ndash;/gi, '-')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&hellip;/gi, '...')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -528,6 +534,104 @@ function parseRssDate(raw: string): Date {
   return new Date(s);
 }
 
+function pickYahooThumbnailUrl(thumbnail: any): string | null {
+  const resolutions = Array.isArray(thumbnail?.resolutions) ? thumbnail.resolutions : [];
+  if (resolutions.length === 0) return null;
+  const usable = resolutions
+    .filter((r: any) => typeof r?.url === 'string' && /^https?:\/\//i.test(r.url))
+    .map((r: any) => ({
+      url: String(r.url).replace(/^http:\/\//i, 'https://').trim(),
+      width: Number(r.width) || 0,
+      tag: String(r.tag || '').toLowerCase(),
+    }))
+    .filter((r: any) => !/(pixel|tracker|spacer|1x1|sad-panda)/i.test(r.url));
+  if (usable.length === 0) return null;
+  const medium = usable.filter((r: any) => r.width >= 360 && r.width <= 1600).sort((a: any, b: any) => b.width - a.width);
+  if (medium.length > 0) return medium[0].url;
+  const original = usable.find((r: any) => r.tag === 'original' || r.width >= 400);
+  if (original) return original.url;
+  const largest = usable.sort((a: any, b: any) => b.width - a.width)[0];
+  return largest && largest.width >= 200 ? largest.url : null;
+}
+
+function normalizeYahooTicker(sym: string): string {
+  const clean = String(sym || '').trim().toUpperCase();
+  if (clean === '^GSPC') return 'US500';
+  if (clean === '^IXIC') return 'NAS100';
+  if (clean === '^DJI') return 'US30';
+  if (clean === '^FCHI') return 'CAC40';
+  if (clean === '^GDAXI') return 'GER40';
+  if (clean === 'CL=F' || clean === 'BZ=F') return 'OIL';
+  if (clean === 'GC=F') return 'GOLD';
+  if (clean === 'SI=F') return 'SILVER';
+  if (clean === 'EURUSD=X') return 'EUR/USD';
+  if (clean === 'BTC-USD') return 'BTC';
+  if (clean === 'ETH-USD') return 'ETH';
+  if (clean === 'SOL-USD') return 'SOL';
+  return clean.replace(/=X$|-USD$/, '');
+}
+
+async function fetchNativeYahooSearchNews(
+  query: string,
+  feedLang: 'fr' | 'en',
+  now: number,
+  maxAgeMs: number,
+  maxFutureMs: number
+): Promise<Array<NewsItem & { _pubMs: number }>> {
+  const yLang = feedLang === 'fr' ? 'fr-FR' : 'en-US';
+  const yRegion = feedLang === 'fr' ? 'FR' : 'US';
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+    query
+  )}&newsCount=20&quotesCount=0&lang=${yLang}&region=${yRegion}`;
+  const res = await nativeGetJson<any>(url, {}, 5500);
+  if (!res.ok || !Array.isArray(res.data?.news)) return [];
+  const items: Array<NewsItem & { _pubMs: number }> = [];
+  for (const n of res.data.news) {
+    const title = String(n?.title || '').trim();
+    const link = String(n?.link || '').trim();
+    const pubSec = Number(n?.providerPublishTime);
+    if (!title || !/^https?:\/\//i.test(link) || !Number.isFinite(pubSec) || pubSec <= 0) continue;
+    const pubMs = pubSec * 1000;
+    if (now - pubMs > maxAgeMs || pubMs - now > maxFutureMs) continue;
+    const publisher = String(n?.publisher || '').trim() || (feedLang === 'fr' ? 'Yahoo Finance FR' : 'Yahoo Finance');
+    const bannerImage = pickYahooThumbnailUrl(n?.thumbnail);
+    const sent = inferNewsSentiment(title);
+    const related = Array.isArray(n?.relatedTickers)
+      ? n.relatedTickers.map((t: any) => normalizeYahooTicker(String(t))).filter(Boolean)
+      : [];
+    const tickers = Array.from(new Set([...related, ...detectNewsTickers(title)])).slice(0, 6);
+    const displaySource = publisher.toLowerCase().includes('yahoo') ? publisher : `${publisher} · Yahoo Finance`;
+    const stableSlug = title
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 48);
+    items.push({
+      id: `yf-${n?.uuid || `${stableSlug}-${Math.floor(pubMs / 60000)}`}`,
+      title,
+      url: link,
+      time_published: new Date(pubMs).toISOString(),
+      authors: [publisher],
+      summary: title,
+      banner_image: bannerImage,
+      source: displaySource,
+      lang: feedLang,
+      overall_sentiment_score: sent.score,
+      overall_sentiment_label: sent.label,
+      ticker_sentiment: (tickers.length > 0 ? tickers : ['MARKET']).map((t) => ({
+        ticker: t,
+        relevance_score: '0.9',
+        ticker_sentiment_score: String(sent.score),
+        ticker_sentiment_label: sent.label,
+      })),
+      _pubMs: pubMs,
+    });
+  }
+  items.sort((a, b) => b._pubMs - a._pubMs);
+  return items.slice(0, 18);
+}
+
 export async function fetchNativeNews(options: {
   lang?: string;
   preferredLang?: 'fr' | 'en';
@@ -591,7 +695,6 @@ export async function fetchNativeNews(options: {
   ];
 
   const englishFeeds: Array<{ source: string; url: string; isAggregator?: boolean }> = [
-    { source: 'Yahoo Finance', url: 'https://finance.yahoo.com/news/rssindex' },
     {
       source: 'Yahoo Finance',
       isAggregator: true,
@@ -668,8 +771,35 @@ export async function fetchNativeNews(options: {
     /cours\s+action\s+.*cotation\s+bourse|stock\s+price\s+today|live\s+quote|cotation\s+en\s+direct|\bwarrants?\b|\bdwrt\b|\bboerse\s+(?:stuttgart|frankfurt|xetra)\b|\bturbo\s+(?:call|put|infini|illimit[eé])\b|\bcertificat\s+(?:bonus|discount|capped|turbo|100%)\b|\bbourse\s+direct\b.*\bcotation\b|\s-\s*cotation\s+[a-z0-9]/i;
   const isinCodeRegex = /(?:^|[^A-Z0-9])[A-Z]{2}[0-9][A-Z0-9]{8}[0-9](?:$|[^A-Z0-9])/;
 
-  const results = await Promise.allSettled(
-    feeds.map(async (feed) => {
+  const yahooSearchTasks: Array<{ query: string; feedLang: 'fr' | 'en' }> = [];
+  if (lang === 'fr' || lang === 'all') {
+    yahooSearchTasks.push({ query: '^FCHI', feedLang: 'fr' }, { query: 'NVDA', feedLang: 'fr' });
+  }
+  if (lang === 'en' || lang === 'all') {
+    yahooSearchTasks.push(
+      { query: '^GSPC', feedLang: 'en' },
+      { query: '^IXIC', feedLang: 'en' },
+      { query: 'CL=F', feedLang: 'en' },
+      { query: 'GC=F', feedLang: 'en' },
+      { query: 'EURUSD=X', feedLang: 'en' },
+      { query: 'bitcoin', feedLang: 'en' }
+    );
+  }
+  if (tickersQuery) {
+    tickersQuery
+      .split(',')
+      .map((s) => s.replace(/[^A-Za-z0-9.\-^=]/g, '').trim())
+      .filter(Boolean)
+      .slice(0, 3)
+      .forEach((t) => yahooSearchTasks.push({ query: t, feedLang: preferredLang }));
+  }
+
+  const [yahooResults, results] = await Promise.all([
+    Promise.allSettled(
+      yahooSearchTasks.map((task) => fetchNativeYahooSearchNews(task.query, task.feedLang, now, maxAgeMs, maxFutureMs))
+    ),
+    Promise.allSettled(
+      feeds.map(async (feed) => {
       const res = await nativeGetText(
         feed.url,
         { Accept: 'application/rss+xml, application/xml, text/xml, */*' },
@@ -736,11 +866,12 @@ export async function fetchNativeNews(options: {
 
       parsed.sort((a, b) => b._pubMs - a._pubMs);
       return parsed.slice(0, 18);
-    })
-  );
+      })
+    ),
+  ]);
 
   const flatItems: Array<NewsItem & { _pubMs: number }> = [];
-  for (const r of results) {
+  for (const r of [...yahooResults, ...results]) {
     if (r.status === 'fulfilled' && Array.isArray(r.value)) {
       flatItems.push(...r.value);
     }

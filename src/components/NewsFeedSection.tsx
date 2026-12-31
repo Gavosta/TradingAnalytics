@@ -596,6 +596,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   const [maxAgeFilter, setMaxAgeFilter] = useState<'1h' | '6h' | '24h' | 'all'>('all');
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     try {
@@ -1214,6 +1215,11 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
               language === 'en' ? 'en' : 'fr'
             );
 
+            const hasCoverImage =
+              typeof item.banner_image === 'string' &&
+              /^https?:\/\//i.test(item.banner_image) &&
+              !failedImages.has(item.banner_image);
+
             return (
               <article
                 key={item.id}
@@ -1268,24 +1274,54 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                       </span>
                     </div>
 
-                    {/* Clickable Title */}
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block"
-                    >
-                      <h3 className="font-semibold text-slate-100 group-hover:text-cyan-400 transition-colors leading-snug break-words text-[14px] sm:text-[15px]">
-                        {item.title}
-                      </h3>
-                    </a>
+                    {/* Title + Summary alongside optional compact cover thumbnail */}
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block"
+                        >
+                          <h3 className="font-semibold text-slate-100 group-hover:text-cyan-400 transition-colors leading-snug break-words text-[14px] sm:text-[15px]">
+                            {item.title}
+                          </h3>
+                        </a>
 
-                    {/* Summary */}
-                    {item.summary && (
-                      <p className="text-[13px] text-slate-400 line-clamp-2 leading-relaxed break-words">
-                        {item.summary}
-                      </p>
-                    )}
+                        {item.summary && (
+                          <p className="text-[13px] text-slate-400 line-clamp-2 leading-relaxed break-words">
+                            {item.summary}
+                          </p>
+                        )}
+                      </div>
+
+                      {hasCoverImage && item.banner_image && (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block w-24 h-[72px] sm:w-32 sm:h-[84px] rounded-lg overflow-hidden bg-slate-950 border border-slate-800/80 shrink-0 mt-0.5"
+                        >
+                          <img
+                            src={item.banner_image}
+                            alt={item.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              const badUrl = item.banner_image!;
+                              setFailedImages((prev) => {
+                                if (prev.has(badUrl)) return prev;
+                                const next = new Set(prev);
+                                next.add(badUrl);
+                                return next;
+                              });
+                            }}
+                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                          />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 </div>
 

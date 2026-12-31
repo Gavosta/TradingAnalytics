@@ -15,6 +15,7 @@ import {
   Tag,
   Layers,
   Flame,
+  Star,
 } from 'lucide-react';
 import { NewsItem } from '../types';
 import { fetchForexFactoryNews } from '../services/forexFactoryNewsService';
@@ -526,6 +527,20 @@ function itemMatchesFavoriteTickers(item: NewsItem, favorites: string[]): boolea
   }
 
   return false;
+}
+
+function isTickerWatched(ticker: string, favorites: string[]): boolean {
+  if (!favorites || favorites.length === 0) return false;
+  const cleanTicker = ticker.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanTicker) return false;
+  const tickerCanon = FAVORITE_CANONICAL_MAP[cleanTicker] || [cleanTicker];
+  return favorites.some((rawFav) => {
+    const cleanFav = rawFav.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!cleanFav) return false;
+    if (cleanFav === cleanTicker) return true;
+    const favCanon = FAVORITE_CANONICAL_MAP[cleanFav] || [cleanFav];
+    return favCanon.some((c) => tickerCanon.includes(c));
+  });
 }
 
 export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
@@ -1177,7 +1192,15 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
         </div>
       ) : (
         (() => {
-          const renderCard = (rawItem: NewsItem) => {
+          const hasFavorites = selectedTickers.length > 0 && !searchQuery.trim();
+          const favoriteItems = hasFavorites
+            ? filteredNewsList.filter((item) => itemMatchesFavoriteTickers(item, selectedTickers))
+            : [];
+          const otherItems = hasFavorites
+            ? filteredNewsList.filter((item) => !itemMatchesFavoriteTickers(item, selectedTickers))
+            : filteredNewsList;
+
+          const renderCard = (rawItem: NewsItem, isFavoriteCard: boolean) => {
             const item = translateNewsItem(rawItem, language as 'fr' | 'en');
             const isBullish =
               item.overall_sentiment_label.includes('Bullish') ||
@@ -1194,13 +1217,20 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
             return (
               <article
                 key={item.id}
-                className="bg-slate-900 border border-slate-800 hover:border-slate-600 rounded-xl transition-colors flex flex-col h-full overflow-hidden group min-w-0"
+                className={`rounded-xl transition-colors flex flex-col h-full overflow-hidden group min-w-0 border ${
+                  isFavoriteCard
+                    ? 'bg-emerald-500/[0.08] border-emerald-500/35 hover:border-emerald-400/60'
+                    : 'bg-slate-900 border-slate-800 hover:border-slate-600'
+                }`}
               >
                 <div className="flex flex-col flex-1 min-w-0">
                   <div className="p-4 flex-1 flex flex-col gap-2 min-w-0">
                     {/* Clean Unboxed Metadata Row */}
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
                       <div className="flex items-center gap-1.5 min-w-0 truncate">
+                        {isFavoriteCard && (
+                          <Star className="w-3.5 h-3.5 text-emerald-400 fill-emerald-400/30 shrink-0" />
+                        )}
                         <span className="font-semibold text-slate-300 truncate">
                           {item.source || 'News'}
                         </span>
@@ -1260,12 +1290,16 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
                 </div>
 
                 {/* Aligned Footer Row */}
-                <div className="px-4 py-2.5 mt-auto border-t border-slate-800/80 flex items-center justify-between text-[11px] gap-2">
+                <div
+                  className={`px-4 py-2.5 mt-auto border-t flex items-center justify-between text-[11px] gap-2 ${
+                    isFavoriteCard ? 'border-emerald-500/20' : 'border-slate-800/80'
+                  }`}
+                >
                   <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
                     {item.ticker_sentiment &&
                       item.ticker_sentiment.slice(0, 4).map((ts) => {
                         const isFiltered = searchQuery.toUpperCase() === ts.ticker.toUpperCase();
-                        const isWatched = selectedTickers.includes(ts.ticker.toUpperCase());
+                        const isWatched = isTickerWatched(ts.ticker, selectedTickers);
                         return (
                           <button
                             key={ts.ticker}
@@ -1307,18 +1341,44 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
           };
 
           return (
-            <section className="space-y-3">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <h3 className="font-semibold text-slate-200 text-sm">
-                  {language === 'fr' ? 'Fil d’actualités' : 'Live Wire'}
-                </h3>
-                <span className="text-slate-600" aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{filteredNewsList.length}</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
-                {filteredNewsList.map((item) => renderCard(item))}
-              </div>
-            </section>
+            <div className="space-y-6">
+              {favoriteItems.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs text-emerald-300">
+                    <Star className="w-3.5 h-3.5 fill-emerald-400/40 text-emerald-400 shrink-0" />
+                    <h3 className="font-semibold text-emerald-200 text-sm">
+                      {language === 'fr' ? 'Actualités de vos favoris' : 'Favorite Watchlist News'}
+                    </h3>
+                    <span className="text-emerald-500/60" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums text-emerald-300">{favoriteItems.length}</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                    {favoriteItems.map((item) => renderCard(item, true))}
+                  </div>
+                </section>
+              )}
+
+              {otherItems.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <h3 className="font-semibold text-slate-200 text-sm">
+                      {favoriteItems.length > 0
+                        ? language === 'fr'
+                          ? 'Autres actualités'
+                          : 'Other News'
+                        : language === 'fr'
+                        ? 'Fil d’actualités'
+                        : 'Live Wire'}
+                    </h3>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{otherItems.length}</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                    {otherItems.map((item) => renderCard(item, false))}
+                  </div>
+                </section>
+              )}
+            </div>
           );
         })()
       )}

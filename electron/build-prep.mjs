@@ -45,11 +45,15 @@ await esbuild.build({
   logLevel: 'info',
 });
 
-// 3. Copy app icon into electron/build/icon.png (electron-builder converts 512x512 PNG to .ico)
+// 3. Copy app icons into electron/build/ (icon.png for electron-builder, icon.ico for Windows taskbar/tray)
 fs.mkdirSync(buildResDir, { recursive: true });
 const iconSrc = path.join(rootDir, 'public', 'pwa-512x512.png');
 if (fs.existsSync(iconSrc)) {
   fs.copyFileSync(iconSrc, path.join(buildResDir, 'icon.png'));
 }
+const icoSrc = path.join(rootDir, 'public', 'favicon.ico');
+if (fs.existsSync(icoSrc)) {
+  fs.copyFileSync(icoSrc, path.join(buildResDir, 'icon.ico'));
+}
 
-console.log('Electron Windows assets prepared successfully (web/, server/server.cjs, build/icon.png).');
+console.log('Electron Windows assets prepared successfully (web/, server/server.cjs, build/icon.png, build/icon.ico).');

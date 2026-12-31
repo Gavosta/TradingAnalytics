@@ -116,15 +116,48 @@ function updateTrayMenu() {
   tray.setContextMenu(menu);
 }
 
+function resolveAppIconPath() {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(__dirname, 'build', 'icon.ico'),
+          path.join(__dirname, 'web', 'favicon.ico'),
+          path.join(__dirname, 'build', 'icon.png'),
+          path.join(__dirname, 'web', 'pwa-512x512.png'),
+        ]
+      : [
+          path.join(__dirname, 'build', 'icon.png'),
+          path.join(__dirname, 'web', 'pwa-512x512.png'),
+          path.join(__dirname, 'build', 'icon.ico'),
+          path.join(__dirname, 'web', 'favicon.ico'),
+        ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) {
+        return { iconPath: candidate, image: img };
+      }
+    }
+  }
+  return { iconPath: undefined, image: nativeImage.createEmpty() };
+}
+
 function ensureTray() {
   if (tray) {
     updateTrayMenu();
     return true;
   }
   try {
-    const iconPath = path.join(__dirname, 'build', 'icon.png');
-    const rawIcon = nativeImage.createFromPath(iconPath);
-    const trayIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 16, height: 16 });
+    const { iconPath, image: rawIcon } = resolveAppIconPath();
+    if (rawIcon.isEmpty()) {
+      console.warn('Could not locate a valid tray icon file.');
+      return false;
+    }
+    const trayIcon =
+      iconPath && iconPath.toLowerCase().endsWith('.ico')
+        ? rawIcon
+        : rawIcon.resize({ width: 16, height: 16 });
     tray = new Tray(trayIcon);
     tray.setToolTip('TradingAnalytics');
     tray.on('click', () => restoreMainWindow());
@@ -427,7 +460,7 @@ function registerIpcHandlers() {
 }
 
 async function createMainWindow(port) {
-  const iconPath = path.join(__dirname, 'build', 'icon.png');
+  const { iconPath, image: appIconImage } = resolveAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -436,7 +469,7 @@ async function createMainWindow(port) {
     backgroundColor: '#030712',
     title: 'TradingAnalytics',
     autoHideMenuBar: true,
-    icon: iconPath,
+    icon: !appIconImage.isEmpty() ? appIconImage : iconPath,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -446,6 +479,10 @@ async function createMainWindow(port) {
       spellcheck: false,
     },
   });
+
+  if (process.platform === 'win32' && !appIconImage.isEmpty()) {
+    mainWindow.setIcon(appIconImage);
+  }
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.maximize();
@@ -462,6 +499,7 @@ async function createMainWindow(port) {
           height: 680,
           autoHideMenuBar: true,
           backgroundColor: '#0f172a',
+          icon: !appIconImage.isEmpty() ? appIconImage : iconPath,
           parent: mainWindow,
           webPreferences: {
             contextIsolation: true,

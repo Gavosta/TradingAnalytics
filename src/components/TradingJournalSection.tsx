@@ -1188,16 +1188,6 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
                 </button>
               ))}
             </div>
-
-            {/* Quick Export Filtered Trades button */}
-            <button
-              onClick={() => handleExportJournalCSV(true)}
-              className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-800 hover:border-cyan-500/40 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 active:scale-95"
-              title="Exporter les trades filtrés au format CSV"
-            >
-              <Download className="w-3.5 h-3.5 text-cyan-400" />
-              <span>CSV ({filteredEntries.length})</span>
-            </button>
           </div>
         </div>
 

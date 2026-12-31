@@ -1343,15 +1343,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
           return (
             <div className="space-y-6">
               {favoriteItems.length > 0 && (
-                <section className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs text-emerald-300">
-                    <Star className="w-3.5 h-3.5 fill-emerald-400/40 text-emerald-400 shrink-0" />
-                    <h3 className="font-semibold text-emerald-200 text-sm">
-                      {language === 'fr' ? 'Actualités de vos favoris' : 'Favorite Watchlist News'}
-                    </h3>
-                    <span className="text-emerald-500/60" aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums text-emerald-300">{favoriteItems.length}</span>
-                  </div>
+                <section>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
                     {favoriteItems.map((item) => renderCard(item, true))}
                   </div>

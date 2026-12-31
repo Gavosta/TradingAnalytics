@@ -30,10 +30,18 @@ import {
   requestNotificationPermission,
   sanitizeNewsSources,
   saveNotificationPrefs,
+  sendPriceAlertNotification,
   sendTestNotification,
   syncBackgroundNewsConfig,
   syncMacroNotifications,
 } from './services/notificationsService';
+import {
+  evaluateTriggeredAlerts,
+  loadPriceAlerts,
+  PriceAlertCondition,
+  PriceAlertRule,
+  savePriceAlerts,
+} from './utils/priceAlerts';
 import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
 
 // Code-split heavy tabs and optional tool modals so the initial mobile bundle stays lean
@@ -1404,10 +1412,64 @@ export default function App() {
   const [exactAlarmStatus, setExactAlarmStatus] = useState<'granted' | 'denied' | 'unsupported'>('unsupported');
   const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
   const [scheduledMacroCount, setScheduledMacroCount] = useState(0);
+  const [priceAlerts, setPriceAlerts] = useState<PriceAlertRule[]>(() => loadPriceAlerts());
   const notifPrefsRef = useRef<NotificationPrefs>(notifPrefs);
   useEffect(() => {
     notifPrefsRef.current = notifPrefs;
   }, [notifPrefs]);
+
+  useEffect(() => {
+    savePriceAlerts(priceAlerts);
+  }, [priceAlerts]);
+
+  useEffect(() => {
+    if (!notifPrefs.enabled || priceAlerts.length === 0) return;
+    const priceMap: Record<string, number> = {};
+    for (const a of assets) {
+      if (a.price > 0) priceMap[a.symbol.trim().toUpperCase()] = a.price;
+    }
+    const { updated, triggeredNow } = evaluateTriggeredAlerts(priceAlerts, priceMap);
+    if (triggeredNow.length > 0) {
+      setPriceAlerts(updated);
+      triggeredNow.forEach((alert) => {
+        const livePrice = priceMap[alert.symbol.trim().toUpperCase()] || alert.targetPrice;
+        void sendPriceAlertNotification(
+          alert.symbol,
+          alert.condition === 'ABOVE' ? 'above' : 'below',
+          alert.targetPrice,
+          livePrice,
+          language === 'en' ? 'en' : 'fr'
+        );
+      });
+    }
+  }, [assets, notifPrefs.enabled, priceAlerts, language]);
+
+  const handleAddPriceAlert = useCallback(
+    (symbol: string, condition: PriceAlertCondition, targetPrice: number) => {
+      const cleanSymbol = symbol.trim().toUpperCase();
+      if (!cleanSymbol || !Number.isFinite(targetPrice) || targetPrice <= 0) return;
+      const newAlert: PriceAlertRule = {
+        id: `pa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        symbol: cleanSymbol,
+        condition,
+        targetPrice,
+        triggered: false,
+        createdAt: new Date().toISOString(),
+      };
+      setPriceAlerts((prev) => [newAlert, ...prev].slice(0, 50));
+    },
+    []
+  );
+
+  const handleDeletePriceAlert = useCallback((id: string) => {
+    setPriceAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleResetPriceAlert = useCallback((id: string) => {
+    setPriceAlerts((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, triggered: false, triggeredAt: undefined } : a))
+    );
+  }, []);
 
   // Initialize notification channels & check notification + exact alarm permissions on mount & resume
   useEffect(() => {
@@ -2294,6 +2356,7 @@ export default function App() {
               onChangeDisplayCurrency={setPortfolioDisplayCurrency}
               typeFilter={portfolioTypeFilter}
               onChangeTypeFilter={setPortfolioTypeFilter}
+              journalEntries={journalEntries}
             />
           )}
 
@@ -2351,6 +2414,11 @@ export default function App() {
         onToggleMaster={handleToggleNotificationsMaster}
         onUpdatePrefs={handleUpdateNotificationPrefs}
         onSendTest={handleSendTestNotification}
+        priceAlerts={priceAlerts}
+        availableAlertSymbols={assets.slice(0, 40).map((a) => ({ symbol: a.symbol, price: a.price }))}
+        onAddPriceAlert={handleAddPriceAlert}
+        onDeletePriceAlert={handleDeletePriceAlert}
+        onResetPriceAlert={handleResetPriceAlert}
       />
       <AppUpdateModal
         isOpen={isUpdateModalOpen}

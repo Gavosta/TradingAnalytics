@@ -18,8 +18,8 @@ export default defineConfig(() => {
           short_name: 'TradingAnalytics',
           description:
             "Plateforme d'analyse boursière, macroéconomie, journal de trading, portefeuille multi-devises et optimisation fiscale.",
-          theme_color: '#030712',
-          background_color: '#030712',
+          theme_color: '#0d1117',
+          background_color: '#0d1117',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',
@@ -81,7 +81,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

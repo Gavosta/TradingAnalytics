@@ -1,10 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   TrendingUp,
   AlertCircle,
   RefreshCw,
+  Copy,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   BACKUP_FILE_NAME,
   BACKUP_FOLDER_NAME,
@@ -56,6 +60,27 @@ export const GoogleDriveGate: React.FC<GoogleDriveGateProps> = ({
 }) => {
   const { language, setLanguage } = useLanguage();
   const isFr = language === 'fr';
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const isUnauthorizedDomain = Boolean(
+    notice &&
+      (notice.includes('Firebase Auth') ||
+        notice.toLowerCase().includes('unauthorized domain') ||
+        notice.toLowerCase().includes('domaine non autorisé'))
+  );
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
+  const handleCopyDomain = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // clipboard API may be blocked in restricted iframes
+    }
+  };
 
   return (
     <div className="min-h-screen min-h-[100dvh] bg-slate-950 text-slate-100 font-sans flex flex-col items-center justify-center p-4 sm:p-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] relative overflow-hidden">
@@ -83,9 +108,41 @@ export const GoogleDriveGate: React.FC<GoogleDriveGateProps> = ({
 
         {/* Auth Error / Notice */}
         {notice && (
-          <div className="p-3 bg-amber-500/15 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-            <span>{notice}</span>
+          <div className="p-3 bg-amber-500/15 border border-amber-500/40 rounded-xl text-amber-200 text-xs space-y-2.5">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <span className="break-words min-w-0">{notice}</span>
+            </div>
+            {isUnauthorizedDomain && currentHost && (
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <button
+                  type="button"
+                  onClick={handleCopyDomain}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-semibold text-[11px] transition-colors cursor-pointer"
+                >
+                  {copiedDomain ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-300" />
+                      <span>{isFr ? 'Domaine copié' : 'Domain copied'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>{isFr ? 'Copier le domaine' : 'Copy domain'}</span>
+                    </>
+                  )}
+                </button>
+                <a
+                  href={firebaseAuthSettingsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 font-semibold text-[11px] transition-colors"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>{isFr ? 'Ouvrir Firebase Console' : 'Open Firebase Console'}</span>
+                </a>
+              </div>
+            )}
           </div>
         )}
 

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { StockPortfolioItem, DividendCalendarEvent } from '../types';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { StockPortfolioItem, DividendCalendarEvent, TradingJournalEntry } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { getApiUrl } from '../utils/apiConfig';
 import { fetchPublicQuotes } from '../services/unifiedMarketData';
@@ -49,8 +49,12 @@ import {
   Download,
   Server,
   Check,
+  Activity,
+  AlertTriangle,
 } from 'lucide-react';
 import { exportStockPortfolioToCSV } from '../utils/csvExport';
+import { parseCSVNumber, parseCSVToRows } from '../utils/csvImport';
+import { computeJournalPerformance } from '../utils/journalMetrics';
 
 interface StockPortfolioSectionProps {
   portfolio: StockPortfolioItem[];
@@ -67,6 +71,7 @@ interface StockPortfolioSectionProps {
   onChangeDisplayCurrency?: (curr: string) => void;
   typeFilter?: 'ALL' | 'ACTION' | 'CRYPTO' | 'INDICE' | 'ETF' | 'FOREX';
   onChangeTypeFilter?: (type: 'ALL' | 'ACTION' | 'CRYPTO' | 'INDICE' | 'ETF' | 'FOREX') => void;
+  journalEntries?: TradingJournalEntry[];
 }
 
 // Exchange Rates relative to 1 USD
@@ -128,6 +133,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
   onChangeDisplayCurrency,
   typeFilter: controlledTypeFilter,
   onChangeTypeFilter,
+  journalEntries = [],
 }) => {
   const { t } = useLanguage();
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -155,17 +161,18 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
   const [converterFrom, setConverterFrom] = useState<string>('USD');
   const [converterTo, setConverterTo] = useState<string>('EUR');
 
-  // Broker & Platform Integration Modal State
+  // Broker & CSV Import Modal State (zero client-side secret/password storage)
   const [isBrokerModalOpen, setIsBrokerModalOpen] = useState(false);
-  const [brokerTab, setBrokerTab] = useState<'API' | 'METATRADER' | 'CSV' | 'WEBHOOK'>('API');
-  const [selectedBroker, setSelectedBroker] = useState<string>('METATRADER');
-  const [apiKey, setApiKey] = useState('');
-  const [apiSecret, setApiSecret] = useState('');
-  const [accountServer, setAccountServer] = useState('ICMarkets-Live01');
-  const [accountNumber, setAccountNumber] = useState('8834912');
+  const [brokerTab, setBrokerTab] = useState<'CSV' | 'SECURITY'>('CSV');
   const [brokerSuccessMsg, setBrokerSuccessMsg] = useState<string | null>(null);
-  const [isConnectingBroker, setIsConnectingBroker] = useState(false);
+  const [brokerErrorMsg, setBrokerErrorMsg] = useState<string | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
   const [csvToast, setCsvToast] = useState<string | null>(null);
+
+  const journalSummary = useMemo(
+    () => computeJournalPerformance(journalEntries),
+    [journalEntries]
+  );
 
   // Form State
   const [symbol, setSymbol] = useState('');
@@ -184,6 +191,94 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
   const [liveRates, setLiveRates] = useState<Record<string, { rate: number; symbol: string; label: string; name: string }>>(EXCHANGE_RATES);
   const [fxSyncLabel, setFxSyncLabel] = useState<string>('');
+  const [fxIsStale, setFxIsStale] = useState<boolean>(false);
+
+  const handleImportPortfolioCSVFile = (file: File | null) => {
+    if (!file) return;
+    setBrokerErrorMsg(null);
+    setBrokerSuccessMsg(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || '');
+        const rows = parseCSVToRows(text);
+        if (rows.length < 2) {
+          setBrokerErrorMsg('Le fichier CSV doit contenir une ligne d’en-tête et au moins une position.');
+          return;
+        }
+        const headers = rows[0].map((h) => h.toLowerCase().trim());
+        const findCol = (keys: string[]) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
+        const colSym = findCol(['symbole', 'symbol', 'ticker']);
+        const colName = findCol(['nom', 'name', 'entreprise', 'actif']);
+        const colType = findCol(['type', 'assettype', 'categorie']);
+        const colCurr = findCol(['devise', 'currency']);
+        const colShares = findCol(['quantite', 'shares', 'qty', 'nombre', 'actions']);
+        const colCost = findCol(['pru', 'avg', 'cost', 'prix moyen', 'achat']);
+        const colPrice = findCol(['prix actuel', 'current', 'price', 'cours']);
+        const colSector = findCol(['secteur', 'sector']);
+        const colCountry = findCol(['pays', 'country']);
+        const colDiv = findCol(['dividende', 'dividend']);
+
+        if (colSym < 0 || colShares < 0) {
+          setBrokerErrorMsg('Colonnes requises introuvables : Symbole et Quantité/Shares.');
+          return;
+        }
+
+        let importedCount = 0;
+        for (let r = 1; r < rows.length; r++) {
+          const row = rows[r];
+          const sym = String(row[colSym] || '').toUpperCase().replace(/[^A-Z0-9._\-/]/g, '').trim();
+          const qty = parseCSVNumber(row[colShares], 0);
+          if (!sym || qty <= 0) continue;
+
+          const rawCost = colCost >= 0 ? parseCSVNumber(row[colCost], 0) : 0;
+          const rawPrice = colPrice >= 0 ? parseCSVNumber(row[colPrice], rawCost || 0) : rawCost;
+          const cost = rawCost > 0 ? rawCost : rawPrice > 0 ? rawPrice : 1;
+          const price = rawPrice > 0 ? rawPrice : cost;
+
+          const rawType = colType >= 0 ? String(row[colType] || '').toUpperCase() : '';
+          const inferredType: 'ACTION' | 'CRYPTO' | 'INDICE' | 'ETF' | 'FOREX' =
+            rawType.includes('CRYPTO') ? 'CRYPTO'
+            : rawType.includes('ETF') ? 'ETF'
+            : rawType.includes('INDICE') || rawType.includes('INDEX') ? 'INDICE'
+            : rawType.includes('FOREX') ? 'FOREX'
+            : 'ACTION';
+
+          const rawCurr = colCurr >= 0 ? String(row[colCurr] || '').toUpperCase() : 'USD';
+          const curr: 'USD' | 'EUR' | 'CAD' | 'GBP' | 'JPY' | 'CHF' =
+            ['USD', 'EUR', 'CAD', 'GBP', 'JPY', 'CHF'].includes(rawCurr)
+              ? (rawCurr as 'USD' | 'EUR' | 'CAD' | 'GBP' | 'JPY' | 'CHF')
+              : 'USD';
+
+          onAddStock({
+            symbol: sym,
+            name: colName >= 0 && row[colName] ? row[colName].trim() : sym,
+            assetType: inferredType,
+            currency: curr,
+            shares: qty,
+            avgCostBasis: cost,
+            currentPrice: price,
+            sector: colSector >= 0 && row[colSector] ? row[colSector].trim() : 'Autre',
+            country: colCountry >= 0 && row[colCountry] ? row[colCountry].trim() : 'Monde',
+            countryFlag: '🌐',
+            annualDividendPerShare: colDiv >= 0 ? Math.max(0, parseCSVNumber(row[colDiv], 0)) : 0,
+            dividendFrequency: 'quarterly',
+            paymentMonths: [3, 6, 9, 12],
+          });
+          importedCount++;
+        }
+
+        if (importedCount === 0) {
+          setBrokerErrorMsg('Aucune ligne valide trouvée dans le CSV.');
+          return;
+        }
+        setBrokerSuccessMsg(`${importedCount} position${importedCount > 1 ? 's' : ''} importée${importedCount > 1 ? 's' : ''} depuis ${file.name}.`);
+      } catch {
+        setBrokerErrorMsg('Impossible de lire ce fichier CSV.');
+      }
+    };
+    reader.readAsText(file);
+  };
 
   const syncLiveFxAndQuotes = useCallback(async (forceRefresh = false) => {
     try {
@@ -207,10 +302,13 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
           });
           return next;
         });
+        setFxIsStale(Boolean(fxJson.stale));
         setFxSyncLabel(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
+      } else {
+        setFxIsStale(true);
       }
     } catch {
-      // keep existing rates on transient error
+      setFxIsStale(true);
     }
 
     if (portfolio.length > 0) {
@@ -635,15 +733,6 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
             </div>
 
             <button
-              onClick={() => handleExportPortfolioCSV(false)}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold text-xs px-3 py-2.5 rounded-xl border border-emerald-500/40 transition-all hover:scale-[1.02] active:scale-95 shrink-0 shadow-md shadow-emerald-500/10"
-              title="Exporter l'ensemble du portefeuille au format CSV (compatible Excel, Numbers, Google Sheets)"
-            >
-              <Download className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span className="whitespace-nowrap">{t('export_csv', 'Exporter CSV')}</span>
-            </button>
-
-            <button
               onClick={() => setIsBrokerModalOpen(true)}
               className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 font-bold text-xs px-3 py-2.5 rounded-xl border border-cyan-500/40 transition-all hover:scale-[1.02] active:scale-95 shrink-0 shadow-md shadow-cyan-500/10"
             >
@@ -715,8 +804,19 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
               </div>
 
               <div className="bg-slate-900 border border-cyan-500/30 p-2.5 rounded-lg flex flex-col justify-center">
-                <span className="text-[10px] text-slate-400 font-semibold">
-                  Résultat Converti {fxSyncLabel ? `(FX Live ${fxSyncLabel})` : '(FX Live)'} :
+                <span className="text-[10px] text-slate-400 font-semibold flex items-center gap-1.5">
+                  <span>
+                    Résultat Converti {fxSyncLabel ? `(FX ${fxIsStale ? 'Cache' : 'Live'} ${fxSyncLabel})` : '(FX Live)'} :
+                  </span>
+                  {fxIsStale && (
+                    <button
+                      type="button"
+                      onClick={() => syncLiveFxAndQuotes(true)}
+                      className="text-amber-400 hover:text-amber-300 underline"
+                    >
+                      Actualiser
+                    </button>
+                  )}
                 </span>
                 <span className="text-base font-black font-mono text-emerald-400 mt-0.5">
                   {(liveRates[converterTo] || liveRates['EUR']).symbol}
@@ -781,6 +881,60 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Linked Trading Journal Performance Summary */}
+      {journalSummary.totalTrades > 0 && (
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-cyan-400 shrink-0" />
+              <h3 className="text-xs sm:text-sm font-bold text-slate-100">
+                Performance liée du Journal de Trading
+              </h3>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {journalSummary.closedTrades} clôturé{journalSummary.closedTrades > 1 ? 's' : ''}
+              {journalSummary.openTrades > 0 ? ` · ${journalSummary.openTrades} ouvert${journalSummary.openTrades > 1 ? 's' : ''}` : ''}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+              <div className="text-[10px] text-slate-400 uppercase font-semibold">PnL Net Journal</div>
+              <div
+                className={`text-sm sm:text-base font-black font-mono mt-0.5 ${
+                  journalSummary.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {journalSummary.netPnl >= 0 ? '+' : ''}
+                {journalSummary.netPnl.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $
+              </div>
+            </div>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+              <div className="text-[10px] text-slate-400 uppercase font-semibold">Drawdown Max</div>
+              <div className="text-sm sm:text-base font-black font-mono text-rose-400 mt-0.5">
+                -{journalSummary.maxDrawdown.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $
+              </div>
+            </div>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+              <div className="text-[10px] text-slate-400 uppercase font-semibold">Taux de réussite</div>
+              <div className="text-sm sm:text-base font-black font-mono text-cyan-300 mt-0.5">
+                {journalSummary.winRatePct.toFixed(1)}%
+              </div>
+            </div>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+              <div className="text-[10px] text-slate-400 uppercase font-semibold">Profit Factor / Ratio Gain-Perte</div>
+              <div className="text-sm sm:text-base font-black font-mono text-slate-100 mt-0.5">
+                {journalSummary.profitFactor === null ? '∞' : journalSummary.profitFactor.toFixed(2)}
+                {journalSummary.avgPayoffRatio !== null ? (
+                  <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
+                    ({journalSummary.avgPayoffRatio.toFixed(2)}x)
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Visual Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
@@ -1077,15 +1231,6 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
               />
             </div>
 
-            {/* Quick Export Table CSV button */}
-            <button
-              onClick={() => handleExportPortfolioCSV(typeFilter !== 'ALL' || searchQuery.trim().length > 0)}
-              className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-emerald-300 border border-slate-800 hover:border-emerald-500/40 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 active:scale-95"
-              title="Exporter les lignes affichées au format CSV"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-400" />
-              <span>CSV ({filteredPortfolio.length})</span>
-            </button>
           </div>
         </div>
 
@@ -1575,13 +1720,13 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-black text-slate-100 flex flex-wrap items-center gap-2">
-                    <span>Connexion Plateforme de Trading & Courtier</span>
-                    <span className="text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-2 py-0.5 rounded-full font-bold">
-                      API / MetaTrader / CSV
+                    <span>Import & Export Portefeuille (.CSV)</span>
+                    <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">
+                      100% Local / Drive
                     </span>
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Synchronisez automatiquement vos possessions actuelles ou votre historique depuis votre courtier.
+                    Importez ou exportez vos positions en CSV sans jamais saisir de mot de passe ou de clé API courtier.
                   </p>
                 </div>
               </div>
@@ -1589,6 +1734,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                 onClick={() => {
                   setIsBrokerModalOpen(false);
                   setBrokerSuccessMsg(null);
+                  setBrokerErrorMsg(null);
                 }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors shrink-0"
               >
@@ -1599,31 +1745,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
             {/* Modal Body */}
             <div className="p-4 sm:p-5 space-y-4 sm:space-y-5">
               {/* Tab Selector */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800 text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setBrokerTab('API')}
-                  className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                    brokerTab === 'API'
-                      ? 'bg-cyan-500 text-slate-950 font-black shadow-md'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Key className="w-3.5 h-3.5" />
-                  <span>Clé API</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBrokerTab('METATRADER')}
-                  className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                    brokerTab === 'METATRADER'
-                      ? 'bg-cyan-500 text-slate-950 font-black shadow-md'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Server className="w-3.5 h-3.5" />
-                  <span>MT4 / MT5</span>
-                </button>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800 text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => setBrokerTab('CSV')}
@@ -1634,19 +1756,19 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                   }`}
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Relevé CSV</span>
+                  <span>Import / Export CSV</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setBrokerTab('WEBHOOK')}
+                  onClick={() => setBrokerTab('SECURITY')}
                   className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                    brokerTab === 'WEBHOOK'
+                    brokerTab === 'SECURITY'
                       ? 'bg-cyan-500 text-slate-950 font-black shadow-md'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>Webhook</span>
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Sécurité & Courtiers</span>
                 </button>
               </div>
 
@@ -1657,121 +1779,16 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                 </div>
               )}
 
-              {/* Tab 1: API Connection */}
-              {brokerTab === 'API' && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Sélectionnez votre Courtier / Plateforme :
-                    </label>
-                    <select
-                      value={selectedBroker}
-                      onChange={(e) => setSelectedBroker(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-semibold focus:outline-none focus:border-cyan-500"
-                    >
-                      <option value="INTERACTIVE_BROKERS">Interactive Brokers (TWS / Client Portal API)</option>
-                      <option value="BINANCE">Binance Spot & Futures API</option>
-                      <option value="DEGIRO">DEGIRO Portfolio Sync</option>
-                      <option value="WEALTHSIMPLE">Wealthsimple Trade</option>
-                      <option value="TRADESTATION">TradeStation API</option>
-                      <option value="IG">IG Markets / Capital.com API</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Clé d'API (API Key / Client ID) :
-                      </label>
-                      <input
-                        type="password"
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder="Ex: pk_live_983f2a..."
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Secret API / Token d'Accès :
-                      </label>
-                      <input
-                        type="password"
-                        value={apiSecret}
-                        onChange={(e) => setApiSecret(e.target.value)}
-                        placeholder="Ex: sk_live_7718aa..."
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-xl text-[11px] text-slate-400 space-y-1">
-                    <div className="font-bold text-cyan-400 flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5" /> Sécurité des clés API :
-                    </div>
-                    <p>
-                      Vos données de portefeuille sont stockées uniquement dans votre Google Drive. Utilisez uniquement des clés API avec permission <strong>Lecture seule (Read-Only)</strong> pour des raisons de sécurité.
-                    </p>
-                  </div>
+              {brokerErrorMsg && (
+                <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{brokerErrorMsg}</span>
                 </div>
               )}
 
-              {/* Tab 2: MetaTrader 4 / 5 */}
-              {brokerTab === 'METATRADER' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Nom du Serveur Courtier :
-                      </label>
-                      <input
-                        type="text"
-                        value={accountServer}
-                        onChange={(e) => setAccountServer(e.target.value)}
-                        placeholder="Ex: ICMarkets-Live01 ou FTMO-Server"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Numéro de Compte MT4/MT5 :
-                      </label>
-                      <input
-                        type="text"
-                        value={accountNumber}
-                        onChange={(e) => setAccountNumber(e.target.value)}
-                        placeholder="Ex: 8834912"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Mot de passe Investisseur (Lecture seule) :
-                    </label>
-                    <input
-                      type="password"
-                      placeholder="••••••••••••"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
-                    />
-                  </div>
-
-                  <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-xl text-[11px] text-slate-400 space-y-1">
-                    <div className="font-bold text-cyan-400 flex items-center gap-1">
-                      <Server className="w-3.5 h-3.5" /> EA / Expert Advisor MetaTrader :
-                    </div>
-                    <p>
-                      Vous pouvez également installer notre Expert Advisor (EA) léger dans MetaTrader pour pousser vos trades exécutés en temps réel vers votre journal de trading.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 3: CSV Import & Export */}
+              {/* Tab 1: Real CSV Import & Export */}
               {brokerTab === 'CSV' && (
                 <div className="space-y-4">
-                  {/* Export Current Portfolio Box */}
                   <div className="bg-slate-950/90 border border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
                     <div className="flex items-center gap-3">
                       <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
@@ -1785,7 +1802,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-400 mt-0.5">
-                          Format compatible Excel, Google Sheets, Python & MetaTrader pour analyse externe.
+                          Format compatible Excel, Google Sheets et ré-import direct dans TradingAnalytics.
                         </div>
                       </div>
                     </div>
@@ -1799,120 +1816,81 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                     </button>
                   </div>
 
-                  <div className="border-2 border-dashed border-slate-700 hover:border-cyan-500/50 bg-slate-950/60 rounded-2xl p-6 text-center transition-colors cursor-pointer group">
+                  <input
+                    ref={csvFileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      handleImportPortfolioCSVFile(file);
+                      e.target.value = '';
+                    }}
+                  />
+
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => csvFileInputRef.current?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        csvFileInputRef.current?.click();
+                      }
+                    }}
+                    className="border-2 border-dashed border-slate-700 hover:border-cyan-500/50 bg-slate-950/60 rounded-2xl p-6 text-center transition-colors cursor-pointer group"
+                  >
                     <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 group-hover:scale-110 transition-transform">
                       <Upload className="w-6 h-6" />
                     </div>
                     <div className="text-xs font-bold text-slate-200">
-                      Glissez-déposez votre relevé CSV / Excel ici
+                      Cliquez pour importer un fichier CSV de positions
                     </div>
                     <div className="text-[11px] text-slate-400 mt-1">
-                      Formats supportés : MetaTrader Statement (.html/.csv), Interactive Brokers Activity Report, Binance CSV, eToro CSV, ou CSV personnalisé.
+                      Colonnes détectées : <span className="font-mono text-slate-300">Symbole, Quantité (Shares), PRU, Prix actuel, Devise, Type, Secteur, Dividende</span>.
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsConnectingBroker(true);
-                        setTimeout(() => {
-                          setIsConnectingBroker(false);
-                          setBrokerSuccessMsg('Relevé CSV importé avec succès ! 3 nouvelles positions ont été intégrées.');
-                          // Import demo stock
-                          onAddStock({
-                            symbol: 'MSFT',
-                            name: 'Microsoft Corporation',
-                            assetType: 'ACTION',
-                            currency: 'USD',
-                            shares: 25,
-                            avgCostBasis: 415.20,
-                            currentPrice: 448.50,
-                            sector: 'Technologie',
-                            country: 'États-Unis',
-                            countryFlag: '🇺🇸',
-                            annualDividendPerShare: 3.00,
-                            dividendFrequency: 'quarterly',
-                            paymentMonths: [3, 6, 9, 12],
-                            nextPaymentDate: '2026-09-15',
-                          });
-                        }, 800);
-                      }}
-                      className="mt-4 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 rounded-xl text-xs font-bold transition-all"
-                    >
-                      <Download className="w-3.5 h-3.5 inline mr-1.5" />
-                      Importer un exemple de fichier CSV
-                    </button>
                   </div>
                 </div>
               )}
 
-              {/* Tab 4: Webhook Integration */}
-              {brokerTab === 'WEBHOOK' && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Votre URL Webhook Unique (TradingView / Expert Advisor) :
-                    </label>
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={`https://ais-dev-7daiz6hprxtv5xqt2ljz33-405953285811.us-east5.run.app/api/webhook/trading/${currentUser ? currentUser.uid : 'guest_session'}`}
-                        className="w-full min-w-0 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-cyan-300 font-mono focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(`https://ais-dev-7daiz6hprxtv5xqt2ljz33-405953285811.us-east5.run.app/api/webhook/trading/${currentUser ? currentUser.uid : 'guest_session'}`);
-                          setBrokerSuccessMsg('URL Webhook copiée dans votre presse-papier !');
-                        }}
-                        className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl shrink-0"
-                      >
-                        Copier
-                      </button>
+              {/* Tab 2: Security & Broker Guidance */}
+              {brokerTab === 'SECURITY' && (
+                <div className="space-y-3 text-xs text-slate-300">
+                  <div className="p-4 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-2">
+                    <div className="font-bold text-emerald-400 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Aucune clé API ni mot de passe courtier stocké</span>
                     </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Par mesure de sécurité, cette application ne demande ni ne conserve jamais vos clés API secrètes ou mots de passe MetaTrader / courtier dans le navigateur.
+                    </p>
                   </div>
-                  <p className="text-[11px] text-slate-400">
-                    Insérez ce Webhook dans vos alertes TradingView ou votre bot de trading pour enregistrer automatiquement chaque position exécutée en temps réel.
-                  </p>
+                  <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                    <div className="font-bold text-slate-200 flex items-center gap-2">
+                      <Server className="w-4 h-4 text-cyan-400" />
+                      <span>Méthode recommandée</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Exportez vos positions depuis Interactive Brokers, DEGIRO, Wealthsimple, Binance ou MetaTrader au format <strong className="text-slate-200">.CSV</strong> puis importez le fichier dans l’onglet voisin. Toutes vos données restent sauvegardées localement et dans votre Google Drive personnel.
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 border-t border-slate-800 bg-slate-950/50 flex items-center justify-between">
+            <div className="p-4 border-t border-slate-800 bg-slate-950/50 flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => {
                   setIsBrokerModalOpen(false);
                   setBrokerSuccessMsg(null);
+                  setBrokerErrorMsg(null);
                 }}
-                className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors flex items-center gap-1.5"
               >
-                Fermer
-              </button>
-
-              <button
-                type="button"
-                disabled={isConnectingBroker}
-                onClick={() => {
-                  setIsConnectingBroker(true);
-                  setTimeout(() => {
-                    setIsConnectingBroker(false);
-                    setBrokerSuccessMsg(`Compte courtier ${selectedBroker} synchronisé en direct ! Vos positions ont été mises à jour.`);
-                  }, 1000);
-                }}
-                className="px-5 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-cyan-500 to-teal-400 hover:from-cyan-400 hover:to-teal-300 text-slate-950 shadow-md shadow-cyan-500/20 transition-all flex items-center gap-2"
-              >
-                {isConnectingBroker ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Synchronisation...</span>
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-4 h-4" />
-                    <span>Valider & Synchroniser</span>
-                  </>
-                )}
+                <Check className="w-4 h-4" />
+                <span>Fermer</span>
               </button>
             </div>
           </div>

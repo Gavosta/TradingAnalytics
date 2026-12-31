@@ -89,8 +89,8 @@ const TAX_REGIONS: Record<TaxRegionId, TaxRegionPreset> = {
   ca: {
     id: 'ca',
     flag: '🇨🇦',
-    labelFr: 'Canada / Québec',
-    labelEn: 'Canada / Quebec',
+    labelFr: 'Canada',
+    labelEn: 'Canada',
     currencyCode: 'CAD',
     currencySymbol: '$',
     capitalGainsTaxRate: 26.7,
@@ -171,8 +171,8 @@ const TAX_REGIONS: Record<TaxRegionId, TaxRegionPreset> = {
   eu: {
     id: 'eu',
     flag: '🇪🇺',
-    labelFr: 'Europe / France',
-    labelEn: 'Europe / France',
+    labelFr: 'France',
+    labelEn: 'France',
     currencyCode: 'EUR',
     currencySymbol: '€',
     capitalGainsTaxRate: 30,
@@ -444,13 +444,12 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 key={id}
                 type="button"
                 onClick={() => handleSelectRegion(id)}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                   isSelected
                     ? 'bg-cyan-600 text-white shadow-sm'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
                 }`}
               >
-                <span>{r.flag}</span>
                 <span>{language === 'fr' ? r.labelFr : r.labelEn}</span>
               </button>
             );
@@ -909,7 +908,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-xs font-mono font-bold">
-                {activeRegion.flag} {activeRegion.currencyCode}
+                {activeRegion.currencyCode}
               </span>
             </div>
 
@@ -1093,7 +1092,7 @@ export const TaxOptimizationSection: React.FC<TaxOptimizationSectionProps> = ({
                 </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-mono font-bold">
-                {activeRegion.flag} {activeRegion.currencyCode}
+                {activeRegion.currencyCode}
               </span>
             </div>
 

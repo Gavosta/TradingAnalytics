@@ -106,22 +106,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           </span>
         </div>
 
-        {/* Refresh Button & Quiet Timestamp */}
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-          <span className="hidden sm:inline font-mono text-[11px] text-slate-400 tabular-nums">
-            {t('decision.realTimeSync', 'Mis à jour')} · {lastSyncTime}
-          </span>
-
-          <button
-            onClick={handleManualRefresh}
-            disabled={isRefreshing}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700/90 text-slate-100 font-semibold text-xs rounded-lg border border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-            title={t('decision.optimizeBtnTooltip', 'Optimiser et actualiser immédiatement l\'Assistant de Décision')}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>{t('decision.optimizeBtn', 'Actualiser l’analyse')}</span>
-          </button>
-        </div>
       </div>
 
       {/* Primary Score & Signal Verdict Row (Headline First) */}

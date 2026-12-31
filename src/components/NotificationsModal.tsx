@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Bell, Calendar, Newspaper, Send, Star, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Bell, Calendar, Newspaper, Send, Star, X, AlertCircle, CheckCircle2, Target, Plus, Trash2, RotateCcw } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { NEWS_NOTIF_SOURCES, type NotificationPrefs } from '../services/notificationsService';
+import type { PriceAlertCondition, PriceAlertRule } from '../utils/priceAlerts';
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -17,6 +18,11 @@ interface NotificationsModalProps {
   onToggleMaster: () => Promise<void>;
   onUpdatePrefs: (patch: Partial<NotificationPrefs>) => void;
   onSendTest: () => Promise<boolean>;
+  priceAlerts?: PriceAlertRule[];
+  availableAlertSymbols?: Array<{ symbol: string; price: number }>;
+  onAddPriceAlert?: (symbol: string, condition: PriceAlertCondition, targetPrice: number) => void;
+  onDeletePriceAlert?: (id: string) => void;
+  onResetPriceAlert?: (id: string) => void;
 }
 
 const LEAD_OPTIONS: Array<5 | 15 | 30 | 60> = [5, 15, 30, 60];
@@ -35,12 +41,31 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onToggleMaster,
   onUpdatePrefs,
   onSendTest,
+  priceAlerts = [],
+  availableAlertSymbols = [],
+  onAddPriceAlert,
+  onDeletePriceAlert,
+  onResetPriceAlert,
 }) => {
   const { language } = useLanguage();
   const isFr = language === 'fr';
   const [testState, setTestState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [alertSymbol, setAlertSymbol] = useState<string>('');
+  const [alertCondition, setAlertCondition] = useState<PriceAlertCondition>('ABOVE');
+  const [alertTargetInput, setAlertTargetInput] = useState<string>('');
 
   if (!isOpen) return null;
+
+  const effectiveAlertSymbol =
+    alertSymbol || favoriteSymbols[0] || availableAlertSymbols[0]?.symbol || 'BTC/USD';
+
+  const handleAddAlert = () => {
+    if (!onAddPriceAlert) return;
+    const parsed = parseFloat(alertTargetInput.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0 || !effectiveAlertSymbol) return;
+    onAddPriceAlert(effectiveAlertSymbol, alertCondition, parsed);
+    setAlertTargetInput('');
+  };
 
   const handleTest = async () => {
     setTestState('sending');
@@ -320,6 +345,113 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Price Alerts */}
+          {onAddPriceAlert && (
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
+                  <Target className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{isFr ? 'Alertes de prix (seuils)' : 'Price threshold alerts'}</span>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {priceAlerts.filter((a) => !a.triggered).length} {isFr ? 'actives' : 'active'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={effectiveAlertSymbol}
+                  onChange={(e) => setAlertSymbol(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                >
+                  {Array.from(
+                    new Set([
+                      ...favoriteSymbols,
+                      ...availableAlertSymbols.map((a) => a.symbol),
+                    ])
+                  )
+                    .slice(0, 40)
+                    .map((sym) => (
+                      <option key={sym} value={sym}>
+                        {sym}
+                      </option>
+                    ))}
+                </select>
+                <select
+                  value={alertCondition}
+                  onChange={(e) => setAlertCondition(e.target.value as PriceAlertCondition)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-100 focus:outline-none focus:border-cyan-500"
+                >
+                  <option value="ABOVE">{isFr ? '≥ Au-dessus' : '≥ Above'}</option>
+                  <option value="BELOW">{isFr ? '≤ En-dessous' : '≤ Below'}</option>
+                </select>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={alertTargetInput}
+                  onChange={(e) => setAlertTargetInput(e.target.value)}
+                  placeholder={isFr ? 'Prix cible' : 'Target price'}
+                  className="flex-1 min-w-[80px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddAlert}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{isFr ? 'Ajouter' : 'Add'}</span>
+                </button>
+              </div>
+
+              {priceAlerts.length > 0 && (
+                <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                  {priceAlerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                        alert.triggered
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                          : 'bg-slate-900 border-slate-800 text-slate-200'
+                      }`}
+                    >
+                      <div className="font-mono truncate">
+                        <strong>{alert.symbol}</strong>{' '}
+                        {alert.condition === 'ABOVE' ? '≥' : '≤'} {alert.targetPrice}
+                        {alert.triggered ? (
+                          <span className="ml-1.5 text-[10px] text-emerald-400">
+                            ({isFr ? 'déclenchée' : 'triggered'})
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {alert.triggered && onResetPriceAlert && (
+                          <button
+                            type="button"
+                            onClick={() => onResetPriceAlert(alert.id)}
+                            title={isFr ? 'Réarmer' : 'Reset'}
+                            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-cyan-300"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                        {onDeletePriceAlert && (
+                          <button
+                            type="button"
+                            onClick={() => onDeletePriceAlert(alert.id)}
+                            title={isFr ? 'Supprimer' : 'Delete'}
+                            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Test button */}
           <button

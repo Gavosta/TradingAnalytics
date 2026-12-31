@@ -52,6 +52,8 @@ interface HeaderProps {
   driveLastBackupAt?: Date | null;
   onOpenNotifications?: () => void;
   notificationsEnabled?: boolean;
+  unreadAlertCount?: number;
+  activePriceAlertCount?: number;
   onOpenUpdateModal?: () => void;
   hasAppUpdate?: boolean;
   latestAppTag?: string | null;
@@ -91,6 +93,8 @@ export const Header: React.FC<HeaderProps> = ({
   driveLastBackupAt,
   onOpenNotifications,
   notificationsEnabled = false,
+  unreadAlertCount = 0,
+  activePriceAlertCount = 0,
   onOpenUpdateModal,
   hasAppUpdate = false,
   latestAppTag = null,
@@ -202,18 +206,31 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={onOpenNotifications}
                 className={`relative flex items-center justify-center p-2 rounded-lg border text-xs font-medium transition-colors min-h-[36px] min-w-[36px] cursor-pointer ${
-                  notificationsEnabled
+                  unreadAlertCount > 0
+                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                    : notificationsEnabled
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
                     : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-100 hover:border-slate-700'
                 }`}
                 title={
-                  language === 'fr'
-                    ? 'Notifications Macro & Actualités Favoris'
-                    : 'Macro & Favorite News Notifications'
+                  unreadAlertCount > 0
+                    ? language === 'fr'
+                      ? `${unreadAlertCount} alerte(s) de prix déclenchée(s)`
+                      : `${unreadAlertCount} triggered price alert(s)`
+                    : language === 'fr'
+                    ? 'Notifications Macro, Actualités & Alertes de prix'
+                    : 'Macro, News & Price Alert Notifications'
                 }
                 aria-label={language === 'fr' ? 'Notifications' : 'Notifications'}
               >
                 <Bell className="w-4 h-4 shrink-0" />
+                {unreadAlertCount > 0 ? (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none shadow">
+                    {unreadAlertCount > 9 ? '9+' : unreadAlertCount}
+                  </span>
+                ) : activePriceAlertCount > 0 ? (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400" />
+                ) : null}
               </button>
             )}
 

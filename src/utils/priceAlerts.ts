@@ -8,6 +8,8 @@ export interface PriceAlertRule {
   triggered: boolean;
   createdAt: string;
   triggeredAt?: string;
+  triggeredPrice?: number;
+  read?: boolean;
 }
 
 const STORAGE_KEY = 'trading_app_price_alerts_v1';
@@ -68,6 +70,8 @@ export function evaluateTriggeredAlerts(
       ...alert,
       triggered: true,
       triggeredAt: nowIso,
+      triggeredPrice: livePrice,
+      read: false,
     };
     triggeredNow.push(nextAlert);
     return nextAlert;

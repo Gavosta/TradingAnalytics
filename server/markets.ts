@@ -7,6 +7,7 @@ const SYMBOL_ALLOWED_REGEX = /^[A-Z0-9._^=\-/!]{1,24}$/;
 
 const publicCandlesCache = new Map<string, { data: any[]; provider: string; timestamp: number }>();
 const publicQuotesCache = new Map<string, { data: any; timestamp: number }>();
+const assetChartCache = new Map<string, { payload: any; timestamp: number }>();
 let fxRatesCache: {
   rates: Record<string, number>;
   source: string;
@@ -45,6 +46,9 @@ export function evictStaleMarketCaches(): void {
   }
   for (const [k, v] of publicQuotesCache.entries()) {
     if (now - v.timestamp > 5 * 60_000) publicQuotesCache.delete(k);
+  }
+  for (const [k, v] of assetChartCache.entries()) {
+    if (now - v.timestamp > 10 * 60_000) assetChartCache.delete(k);
   }
 }
 
@@ -129,6 +133,31 @@ const SERVER_YAHOO_SYMBOL_MAP: Record<string, string> = {
   CAFE: "KC=F",
   URANIUM: "URA",
   LVMH: "MC.PA",
+  "UNI/USD": "UNI7083-USD",
+  "GRT/USD": "GRT6719-USD",
+  "TON/USD": "TON11419-USD",
+  "STX/USD": "STX4847-USD",
+  "JUP/USD": "JUP29210-USD",
+  SENSEX: "^BSESN",
+  BOVESPA: "^BVSP",
+  TWII: "^TWII",
+  STI: "^STI",
+  AEX: "^AEX",
+  BEL20: "^BFX",
+  OMX: "^OMX",
+  MXX: "^MXX",
+  JKSE: "^JKSE",
+  SP100: "^OEX",
+  MID400: "^MID",
+  US10Y: "^TNX",
+  US30Y: "^TYX",
+  US5Y: "^FVX",
+  US13W: "^IRX",
+  OATS: "ZO=F",
+  HEATING_OIL: "HO=F",
+  GASOLINE: "RB=F",
+  CATTLE: "LE=F",
+  HOGS: "HE=F",
 };
 
 const FIAT_SET = new Set([
@@ -148,6 +177,9 @@ function resolveYahooSymbol(symbol: string): string {
       return `${base}${quote}=X`;
     }
     return `${base}-${quote}`;
+  }
+  if (upper.length === 6 && FIAT_SET.has(upper.slice(0, 3)) && FIAT_SET.has(upper.slice(3, 6))) {
+    return `${upper}=X`;
   }
   return upper;
 }
@@ -511,5 +543,173 @@ export function registerMarketRoutes(app: Express): void {
       });
     }
     return res.status(503).json({ error: "Fear & Greed Index temporairement indisponible" });
+  });
+
+  // Google Finance-style range chart endpoint (real Yahoo Finance data across 1D/5D/1M/6M/YTD/1Y/5Y/MAX)
+  const CHART_RANGE_MAP: Record<string, { interval: string; range: string; fallbackInterval?: string }> = {
+    "1D": { interval: "5m", range: "1d" },
+    "5D": { interval: "15m", range: "5d" },
+    "1M": { interval: "1h", range: "1mo", fallbackInterval: "1d" },
+    "6M": { interval: "1d", range: "6mo" },
+    YTD: { interval: "1d", range: "ytd" },
+    "1Y": { interval: "1d", range: "1y" },
+    "5Y": { interval: "1wk", range: "5y" },
+    MAX: { interval: "1mo", range: "max" },
+  };
+
+  const CASH_INDEX_FIRST_MAP: Record<string, string[]> = {
+    US30: ["^DJI", "YM=F"],
+    US500: ["^GSPC", "ES=F"],
+    NAS100: ["^IXIC", "NQ=F"],
+    USDX: ["DX-Y.NYB", "DX=F", "^NYICDX"],
+  };
+
+  app.get("/api/asset-chart", async (req, res) => {
+    const rawSymbol = String(req.query.symbol || "US30");
+    const symbol = sanitizeSymbol(rawSymbol);
+    if (!symbol) {
+      return res.status(400).json({ error: "Symbole invalide" });
+    }
+    const rawRange = String(req.query.range || "1D").toUpperCase();
+    const rangeKey = CHART_RANGE_MAP[rawRange] ? rawRange : "1D";
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const cacheKey = `${symbol}:${rangeKey}`;
+    const cached = assetChartCache.get(cacheKey);
+    const cacheTtlMs = rangeKey === "1D" ? 2 * 60_000 : 10 * 60_000;
+
+    if (!forceRefresh && cached && Date.now() - cached.timestamp < cacheTtlMs) {
+      return res.json({ ...cached.payload, cached: true });
+    }
+
+    const yahooSym = resolveYahooSymbol(symbol);
+    const candidates = CASH_INDEX_FIRST_MAP[symbol] || [yahooSym];
+    const cfg = CHART_RANGE_MAP[rangeKey];
+
+    const attempts: Array<{ sym: string; interval: string; range: string }> = [];
+    for (const sym of candidates) {
+      attempts.push({ sym, interval: cfg.interval, range: cfg.range });
+      if (cfg.fallbackInterval) {
+        attempts.push({ sym, interval: cfg.fallbackInterval, range: cfg.range });
+      }
+      if (rangeKey === "1D") {
+        attempts.push({ sym, interval: "5m", range: "5d" });
+        attempts.push({ sym, interval: "15m", range: "1mo" });
+      } else if (rangeKey === "5D") {
+        attempts.push({ sym, interval: "15m", range: "1mo" });
+      }
+    }
+
+    for (const attempt of attempts) {
+      const result = await fetchYahooChartRaw(
+        attempt.sym,
+        `interval=${attempt.interval}&range=${attempt.range}`
+      );
+      if (!result) continue;
+
+      const meta = result.meta || {};
+      const timestamps: number[] = Array.isArray(result.timestamp) ? result.timestamp : [];
+      const quote = result.indicators?.quote?.[0] || {};
+      let points: Array<{
+        time: number;
+        open: number;
+        high: number;
+        low: number;
+        close: number;
+        volume: number;
+      }> = [];
+
+      for (let i = 0; i < timestamps.length; i++) {
+        const t = timestamps[i];
+        const c = quote.close?.[i];
+        if (!t || c == null || Number.isNaN(Number(c)) || Number(c) <= 0) continue;
+        const closeNum = Number(c);
+        const openNum = quote.open?.[i] != null && !Number.isNaN(Number(quote.open[i])) ? Number(quote.open[i]) : closeNum;
+        const highNum = quote.high?.[i] != null && !Number.isNaN(Number(quote.high[i])) ? Number(quote.high[i]) : closeNum;
+        const lowNum = quote.low?.[i] != null && !Number.isNaN(Number(quote.low[i])) ? Number(quote.low[i]) : closeNum;
+        points.push({
+          time: Number(t),
+          open: openNum,
+          high: highNum,
+          low: lowNum,
+          close: closeNum,
+          volume: Math.round(Number(quote.volume?.[i]) || 0),
+        });
+      }
+
+      if (points.length < 2) continue;
+
+      let prevCloseBeforeSlice: number | null = null;
+      const isIntradayFallback =
+        (rangeKey === "1D" && attempt.range !== "1d") ||
+        (rangeKey === "5D" && attempt.range !== "5d");
+
+      // Slice wider fallback ranges (e.g. futures lacking 1d/5d intraday arrays on Yahoo)
+      if (rangeKey === "1D" && attempt.range !== "1d") {
+        const lastDt = new Date(points[points.length - 1].time * 1000).toISOString().slice(0, 10);
+        const firstIdx = points.findIndex(
+          (p) => new Date(p.time * 1000).toISOString().slice(0, 10) === lastDt
+        );
+        if (firstIdx >= 0 && points.length - firstIdx >= 2) {
+          prevCloseBeforeSlice = firstIdx > 0 ? points[firstIdx - 1].close : null;
+          points = points.slice(firstIdx);
+        }
+      } else if (rangeKey === "5D" && attempt.range === "1mo") {
+        const lastTime = points[points.length - 1].time;
+        const cutoff = lastTime - 5 * 86400;
+        const firstIdx = points.findIndex((p) => p.time >= cutoff);
+        if (firstIdx >= 0 && points.length - firstIdx >= 2) {
+          prevCloseBeforeSlice = firstIdx > 0 ? points[firstIdx - 1].close : null;
+          points = points.slice(firstIdx);
+        }
+      }
+
+      const lastPoint = points[points.length - 1];
+      const livePrice =
+        Number.isFinite(Number(meta.regularMarketPrice)) && Number(meta.regularMarketPrice) > 0
+          ? Number(meta.regularMarketPrice)
+          : lastPoint.close;
+      const baseline =
+        rangeKey === "1D" && !isIntradayFallback && Number.isFinite(Number(meta.chartPreviousClose)) && Number(meta.chartPreviousClose) > 0
+          ? Number(meta.chartPreviousClose)
+          : rangeKey === "1D" && Number.isFinite(Number(meta.previousClose)) && Number(meta.previousClose) > 0
+          ? Number(meta.previousClose)
+          : isIntradayFallback && prevCloseBeforeSlice && prevCloseBeforeSlice > 0
+          ? prevCloseBeforeSlice
+          : !isIntradayFallback && Number.isFinite(Number(meta.chartPreviousClose)) && Number(meta.chartPreviousClose) > 0
+          ? Number(meta.chartPreviousClose)
+          : points[0].close;
+
+      const change = livePrice - baseline;
+      const changePct = baseline > 0 ? (change / baseline) * 100 : 0;
+
+      const payload = {
+        symbol,
+        yahooSymbol: attempt.sym,
+        name: String(meta.longName || meta.shortName || symbol),
+        currency: String(meta.currency || "USD"),
+        exchange: String(meta.exchangeName || ""),
+        range: rangeKey,
+        price: livePrice,
+        previousClose: baseline,
+        change,
+        changePct,
+        marketTime: Number(meta.regularMarketTime) || lastPoint.time,
+        provider: "Yahoo Finance",
+        points,
+      };
+
+      setBoundedMap(
+        assetChartCache,
+        cacheKey,
+        { payload, timestamp: Date.now() },
+        MAX_CANDLES_CACHE_ENTRIES
+      );
+      return res.json({ ...payload, cached: false });
+    }
+
+    if (cached) {
+      return res.json({ ...cached.payload, cached: true, stale: true });
+    }
+    return res.status(404).json({ error: "Aucune donnée graphique disponible pour ce symbole" });
   });
 }

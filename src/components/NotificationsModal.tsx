@@ -20,9 +20,11 @@ interface NotificationsModalProps {
   onSendTest: () => Promise<boolean>;
   priceAlerts?: PriceAlertRule[];
   availableAlertSymbols?: Array<{ symbol: string; price: number }>;
+  activeAssetSymbol?: string;
   onAddPriceAlert?: (symbol: string, condition: PriceAlertCondition, targetPrice: number) => void;
   onDeletePriceAlert?: (id: string) => void;
   onResetPriceAlert?: (id: string) => void;
+  onMarkAllAlertsRead?: () => void;
 }
 
 const LEAD_OPTIONS: Array<5 | 15 | 30 | 60> = [5, 15, 30, 60];
@@ -43,9 +45,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onSendTest,
   priceAlerts = [],
   availableAlertSymbols = [],
+  activeAssetSymbol,
   onAddPriceAlert,
   onDeletePriceAlert,
   onResetPriceAlert,
+  onMarkAllAlertsRead,
 }) => {
   const { language } = useLanguage();
   const isFr = language === 'fr';
@@ -56,8 +60,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
   if (!isOpen) return null;
 
+  const triggeredAlerts = priceAlerts.filter((a) => a.triggered);
+  const unreadTriggeredCount = triggeredAlerts.filter((a) => a.read === false).length;
+
   const effectiveAlertSymbol =
-    alertSymbol || favoriteSymbols[0] || availableAlertSymbols[0]?.symbol || 'BTC/USD';
+    alertSymbol || activeAssetSymbol || favoriteSymbols[0] || availableAlertSymbols[0]?.symbol || 'BTC/USD';
 
   const handleAddAlert = () => {
     if (!onAddPriceAlert) return;
@@ -95,8 +102,8 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-400">
                 {isFr
-                  ? '2 groupes séparés : Calendrier (regroupé par heure) & Actualités favoris'
-                  : '2 separate groups: Calendar (grouped by time) & Favorite news'}
+                  ? 'Calendrier macro, Actualités favoris & Alertes de prix'
+                  : 'Macro calendar, Favorite news & Price alerts'}
               </p>
             </div>
           </div>
@@ -112,6 +119,82 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
         {/* Body */}
         <div className="p-4 space-y-4 overflow-y-auto">
+          {/* Triggered Price Alert Notifications Feed */}
+          {triggeredAlerts.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
+                  <Target className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    {isFr ? 'Alertes de prix déclenchées' : 'Triggered price alerts'}
+                    {unreadTriggeredCount > 0 ? ` (${unreadTriggeredCount})` : ''}
+                  </span>
+                </div>
+                {unreadTriggeredCount > 0 && onMarkAllAlertsRead && (
+                  <button
+                    type="button"
+                    onClick={onMarkAllAlertsRead}
+                    className="text-[10px] font-semibold text-amber-300 hover:text-amber-100 transition-colors cursor-pointer"
+                  >
+                    {isFr ? 'Marquer lu' : 'Mark read'}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                {triggeredAlerts.map((alert) => (
+                  <div
+                    key={`notif-${alert.id}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-amber-500/25 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono text-slate-100 truncate">
+                        <strong>{alert.symbol}</strong>{' '}
+                        {alert.condition === 'ABOVE' ? '≥' : '≤'} {alert.targetPrice}
+                        {alert.triggeredPrice ? (
+                          <span className="text-emerald-400 ml-1.5">
+                            ({alert.triggeredPrice})
+                          </span>
+                        ) : null}
+                      </div>
+                      {alert.triggeredAt && (
+                        <div className="text-[10px] text-slate-400">
+                          {new Date(alert.triggeredAt).toLocaleString(isFr ? 'fr-FR' : 'en-US', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onResetPriceAlert && (
+                        <button
+                          type="button"
+                          onClick={() => onResetPriceAlert(alert.id)}
+                          title={isFr ? 'Réarmer' : 'Reset'}
+                          className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-cyan-300 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                      {onDeletePriceAlert && (
+                        <button
+                          type="button"
+                          onClick={() => onDeletePriceAlert(alert.id)}
+                          title={isFr ? 'Supprimer' : 'Delete'}
+                          className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Master Toggle */}
           <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
             <div>
@@ -367,11 +450,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 >
                   {Array.from(
                     new Set([
+                      ...(activeAssetSymbol ? [activeAssetSymbol] : []),
                       ...favoriteSymbols,
                       ...availableAlertSymbols.map((a) => a.symbol),
                     ])
                   )
-                    .slice(0, 40)
+                    .slice(0, 60)
                     .map((sym) => (
                       <option key={sym} value={sym}>
                         {sym}

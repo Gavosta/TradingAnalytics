@@ -15,6 +15,7 @@ import { INITIAL_ASSETS } from './utils/marketData';
 import { evaluateMarketDecision } from './utils/technicalIndicators';
 import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
+import { AssetPriceChartCard } from './components/AssetPriceChartCard';
 import type { MacroEvent } from './components/EconomicDataSection';
 import { DailyWealthMindsetModal, getTodayDateKey } from './components/DailyWealthMindsetCard';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
@@ -1413,6 +1414,7 @@ export default function App() {
   const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
   const [scheduledMacroCount, setScheduledMacroCount] = useState(0);
   const [priceAlerts, setPriceAlerts] = useState<PriceAlertRule[]>(() => loadPriceAlerts());
+  const [liveChartPrices, setLiveChartPrices] = useState<Record<string, number>>({});
   const notifPrefsRef = useRef<NotificationPrefs>(notifPrefs);
   useEffect(() => {
     notifPrefsRef.current = notifPrefs;
@@ -1422,9 +1424,15 @@ export default function App() {
     savePriceAlerts(priceAlerts);
   }, [priceAlerts]);
 
+  const handleLiveChartPriceUpdate = useCallback((symbol: string, price: number) => {
+    const key = symbol.trim().toUpperCase();
+    if (!key || !Number.isFinite(price) || price <= 0) return;
+    setLiveChartPrices((prev) => (prev[key] === price ? prev : { ...prev, [key]: price }));
+  }, []);
+
   useEffect(() => {
-    if (!notifPrefs.enabled || priceAlerts.length === 0) return;
-    const priceMap: Record<string, number> = {};
+    if (priceAlerts.length === 0) return;
+    const priceMap: Record<string, number> = { ...liveChartPrices };
     for (const a of assets) {
       if (a.price > 0) priceMap[a.symbol.trim().toUpperCase()] = a.price;
     }
@@ -1442,7 +1450,17 @@ export default function App() {
         );
       });
     }
-  }, [assets, notifPrefs.enabled, priceAlerts, language]);
+  }, [assets, liveChartPrices, priceAlerts, language]);
+
+  const unreadTriggeredAlerts = useMemo(
+    () => priceAlerts.filter((a) => a.triggered && a.read === false),
+    [priceAlerts]
+  );
+
+  const activePriceAlertCount = useMemo(
+    () => priceAlerts.filter((a) => !a.triggered).length,
+    [priceAlerts]
+  );
 
   const handleAddPriceAlert = useCallback(
     (symbol: string, condition: PriceAlertCondition, targetPrice: number) => {
@@ -1455,10 +1473,23 @@ export default function App() {
         targetPrice,
         triggered: false,
         createdAt: new Date().toISOString(),
+        read: false,
       };
       setPriceAlerts((prev) => [newAlert, ...prev].slice(0, 50));
+
+      // Request OS notification permission if not yet asked so alerts also reach the system notification bar
+      if (notifPermission === 'prompt') {
+        void requestNotificationPermission().then((granted) => {
+          setNotifPermission(granted ? 'granted' : 'denied');
+          if (granted && !notifPrefsRef.current.enabled) {
+            const next = { ...notifPrefsRef.current, enabled: true };
+            setNotifPrefs(next);
+            saveNotificationPrefs(next);
+          }
+        });
+      }
     },
-    []
+    [notifPermission]
   );
 
   const handleDeletePriceAlert = useCallback((id: string) => {
@@ -1467,8 +1498,20 @@ export default function App() {
 
   const handleResetPriceAlert = useCallback((id: string) => {
     setPriceAlerts((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, triggered: false, triggeredAt: undefined } : a))
+      prev.map((a) =>
+        a.id === id
+          ? { ...a, triggered: false, triggeredAt: undefined, triggeredPrice: undefined, read: false }
+          : a
+      )
     );
+  }, []);
+
+  const handleMarkAlertRead = useCallback((id: string) => {
+    setPriceAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, read: true } : a)));
+  }, []);
+
+  const handleMarkAllAlertsRead = useCallback(() => {
+    setPriceAlerts((prev) => prev.map((a) => (a.triggered ? { ...a, read: true } : a)));
   }, []);
 
   // Initialize notification channels & check notification + exact alarm permissions on mount & resume
@@ -2261,12 +2304,64 @@ export default function App() {
         driveLastBackupAt={driveLastBackupAt}
         onOpenNotifications={() => setIsNotifModalOpen(true)}
         notificationsEnabled={notifPrefs.enabled && notifPermission === 'granted'}
+        unreadAlertCount={unreadTriggeredAlerts.length}
+        activePriceAlertCount={activePriceAlertCount}
         onOpenUpdateModal={handleOpenUpdateModal}
         hasAppUpdate={Boolean(updateInfo?.hasUpdate)}
         latestAppTag={updateInfo?.latestTag || null}
         onOpenDailyMindset={handleOpenDailyMindset}
         hasUnreadDailyMindset={hasUnreadDailyMindset}
       />
+
+      {/* In-app Notification Bar for Triggered Price Alerts */}
+      {unreadTriggeredAlerts.length > 0 && (
+        <div className="px-2.5 sm:px-4 pt-2.5 space-y-1.5">
+          {unreadTriggeredAlerts.slice(0, 3).map((alert) => (
+            <div
+              key={`bar-${alert.id}`}
+              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-100 text-xs shadow-sm"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-mono font-bold text-amber-300 shrink-0">
+                  {alert.symbol}
+                </span>
+                <span className="truncate">
+                  {language === 'en'
+                    ? `${alert.condition === 'ABOVE' ? 'crossed above' : 'crossed below'} ${alert.targetPrice}`
+                    : `${alert.condition === 'ABOVE' ? 'a franchi à la hausse' : 'a franchi à la baisse'} ${alert.targetPrice}`}
+                  {alert.triggeredPrice ? ` (${alert.triggeredPrice})` : ''}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = assets.find(
+                      (a) => a.symbol.trim().toUpperCase() === alert.symbol.trim().toUpperCase()
+                    );
+                    if (target) {
+                      setActiveAsset(target);
+                      setActiveTab('chart');
+                    }
+                    handleMarkAlertRead(alert.id);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 font-semibold text-[11px] transition-colors cursor-pointer"
+                >
+                  {language === 'en' ? 'View' : 'Voir'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleMarkAlertRead(alert.id)}
+                  className="px-2 py-1 rounded-lg text-amber-200/80 hover:text-white hover:bg-slate-800/60 text-[11px] transition-colors cursor-pointer"
+                  aria-label={language === 'en' ? 'Dismiss' : 'Fermer'}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Main Container */}
       <main className="flex-1 p-2.5 sm:p-4 md:p-5 pb-20 md:pb-6 w-full space-y-3 sm:space-y-4 min-w-0">
@@ -2283,6 +2378,19 @@ export default function App() {
               onRemoveFavorite={handleRemoveShortcutSymbol}
               activeProvider={activeProvider}
               feedSource={feedSource}
+            />
+
+            {/* Real-time Google Finance-style Interactive Asset Price Chart */}
+            <AssetPriceChartCard
+              asset={activeAsset}
+              allAssets={assets}
+              isFavorite={shortcutSymbols.includes(activeAsset.symbol)}
+              onAddFavorite={handleAddShortcutSymbol}
+              onRemoveFavorite={handleRemoveShortcutSymbol}
+              priceAlerts={priceAlerts}
+              onAddPriceAlert={handleAddPriceAlert}
+              onDeletePriceAlert={handleDeletePriceAlert}
+              onLivePriceUpdate={handleLiveChartPriceUpdate}
             />
 
             {/* Algorithmic Decision Engine & Quantitative Signals */}
@@ -2415,10 +2523,12 @@ export default function App() {
         onUpdatePrefs={handleUpdateNotificationPrefs}
         onSendTest={handleSendTestNotification}
         priceAlerts={priceAlerts}
-        availableAlertSymbols={assets.slice(0, 40).map((a) => ({ symbol: a.symbol, price: a.price }))}
+        availableAlertSymbols={assets.slice(0, 60).map((a) => ({ symbol: a.symbol, price: a.price }))}
+        activeAssetSymbol={activeAsset.symbol}
         onAddPriceAlert={handleAddPriceAlert}
         onDeletePriceAlert={handleDeletePriceAlert}
         onResetPriceAlert={handleResetPriceAlert}
+        onMarkAllAlertsRead={handleMarkAllAlertsRead}
       />
       <AppUpdateModal
         isOpen={isUpdateModalOpen}

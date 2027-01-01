@@ -859,7 +859,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
                 <p className="text-[11px] text-slate-500 mt-1">Ajoutez un actif pour suivre sa valorisation en temps réel.</p>
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                 <BarChart data={positionComparisonData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                   <XAxis dataKey="symbol" stroke="#64748b" tick={{ fontSize: 11 }} />
@@ -891,7 +891,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
           </div>
 
           <div className="h-56 sm:h-64 w-full min-w-0">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
               <BarChart data={monthlyDividendData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="month" stroke="#64748b" tick={{ fontSize: 11 }} />
@@ -918,7 +918,7 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
           {sectorPieData.length > 0 ? (
             <>
               <div className="h-48 w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                   <PieChart>
                     <Pie
                       data={sectorPieData}

@@ -25,6 +25,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     if (errorMessage.toLowerCase().includes('google drive')) {
       isStorageError = true;
+    } else if (
+      errorMessage.includes('Failed to fetch dynamically imported module') ||
+      errorMessage.includes('Importing a module script failed') ||
+      errorMessage.includes('Loading chunk')
+    ) {
+      errorMessage =
+        "Une mise à jour de l'application vient d'être appliquée. Cliquez sur Recharger pour actualiser le module.";
     }
 
     return {
@@ -39,6 +46,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private handleReload = () => {
+    try {
+      Object.keys(sessionStorage).forEach((k) => {
+        if (k.startsWith('lazy_retry_reloaded_')) {
+          sessionStorage.removeItem(k);
+        }
+      });
+    } catch {
+      // ignore
+    }
     window.location.reload();
   };
 

@@ -650,9 +650,9 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
             </div>
           </div>
 
-          {/* Favorite Assets: Compact single-line grid (max 4 rows tall, scrollable for large lists) */}
+          {/* Favorite Assets: Compact single-line wrapping tabs */}
           {favoriteAssets.length > 0 ? (
-            <div className="max-h-[156px] overflow-y-auto pr-0.5 grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-1.5">
+            <div className="max-h-[136px] overflow-y-auto [scrollbar-gutter:stable] pr-0.5 flex flex-wrap items-center gap-1.5">
               {favoriteAssets.map((asset) => {
                 const isSelected = activeAsset.symbol === asset.symbol;
                 const isPos = asset.change24h >= 0;
@@ -673,49 +673,47 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
                         onSelectAsset(asset);
                       }
                     }}
-                    className={`group flex items-center justify-between gap-2 h-9 px-2.5 rounded-lg border text-left cursor-pointer transition-colors duration-150 min-w-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+                    className={`group inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-left cursor-pointer transition-colors duration-150 max-w-full overflow-hidden select-none shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
                       isSelected
                         ? 'bg-cyan-500/12 border-cyan-500/60'
                         : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/60'
                     }`}
                   >
                     <span
-                      className={`font-mono text-xs font-bold tracking-tight truncate shrink-0 ${
+                      className={`font-mono text-[11px] font-bold tracking-tight whitespace-nowrap ${
                         isSelected ? 'text-cyan-300' : 'text-slate-100 group-hover:text-white'
                       }`}
                     >
                       {asset.symbol}
                     </span>
 
-                    <div className="flex items-center gap-2 shrink-0 min-w-0">
-                      <span className="font-mono text-xs font-medium text-slate-200 tabular-nums">
-                        {asset.price.toLocaleString('en-US', {
-                          minimumFractionDigits: asset.decimals,
-                          maximumFractionDigits: asset.decimals,
-                        })}
-                      </span>
-                      <span
-                        className={`font-mono text-[11px] font-semibold flex items-center gap-0.5 tabular-nums w-[58px] justify-end ${
-                          isPos ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {isPos ? (
-                          <ArrowUpRight className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <ArrowDownRight className="w-3 h-3 shrink-0" />
-                        )}
-                        {changeFormatted}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={language === 'fr' ? `Retirer ${asset.symbol} des favoris` : `Remove ${asset.symbol} from favorites`}
-                        title={language === 'fr' ? 'Retirer des favoris' : 'Remove from favorites'}
-                        onClick={(e) => handleToggleFavorite(e, asset.symbol)}
-                        className="p-0.5 rounded text-slate-500 opacity-50 group-hover:opacity-100 hover:text-rose-400 hover:bg-slate-700/60 transition-colors cursor-pointer shrink-0"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
+                    <span className="font-mono text-[11px] font-medium text-slate-300 tabular-nums whitespace-nowrap">
+                      {asset.price.toLocaleString('en-US', {
+                        minimumFractionDigits: asset.decimals,
+                        maximumFractionDigits: asset.decimals,
+                      })}
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] font-semibold flex items-center gap-0.5 tabular-nums w-[56px] justify-end whitespace-nowrap shrink-0 ${
+                        isPos ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {isPos ? (
+                        <ArrowUpRight className="w-2.5 h-2.5 shrink-0" />
+                      ) : (
+                        <ArrowDownRight className="w-2.5 h-2.5 shrink-0" />
+                      )}
+                      {changeFormatted}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={language === 'fr' ? `Retirer ${asset.symbol} des favoris` : `Remove ${asset.symbol} from favorites`}
+                      title={language === 'fr' ? 'Retirer des favoris' : 'Remove from favorites'}
+                      onClick={(e) => handleToggleFavorite(e, asset.symbol)}
+                      className="p-0.5 rounded text-slate-500 opacity-50 group-hover:opacity-100 hover:text-rose-400 hover:bg-slate-700/60 transition-colors cursor-pointer shrink-0"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
                   </div>
                 );
               })}

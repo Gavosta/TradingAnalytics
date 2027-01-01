@@ -1,8 +1,16 @@
-import React, { useState } from 'react';
-import { Bell, Calendar, Newspaper, Send, Star, X, AlertCircle, CheckCircle2, Target, Plus, Trash2, RotateCcw } from 'lucide-react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { Bell, Calendar, Newspaper, Send, Star, X, AlertCircle, CheckCircle2, Target, Plus, Trash2, RotateCcw, Search } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { NEWS_NOTIF_SOURCES, type NotificationPrefs } from '../services/notificationsService';
 import type { PriceAlertCondition, PriceAlertRule } from '../utils/priceAlerts';
+
+interface AlertSymbolOption {
+  symbol: string;
+  price: number;
+  name?: string;
+  category?: string;
+  decimals?: number;
+}
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -19,7 +27,7 @@ interface NotificationsModalProps {
   onUpdatePrefs: (patch: Partial<NotificationPrefs>) => void;
   onSendTest: () => Promise<boolean>;
   priceAlerts?: PriceAlertRule[];
-  availableAlertSymbols?: Array<{ symbol: string; price: number }>;
+  availableAlertSymbols?: AlertSymbolOption[];
   activeAssetSymbol?: string;
   onAddPriceAlert?: (symbol: string, condition: PriceAlertCondition, targetPrice: number) => void;
   onDeletePriceAlert?: (id: string) => void;
@@ -55,8 +63,54 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const isFr = language === 'fr';
   const [testState, setTestState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [alertSymbol, setAlertSymbol] = useState<string>('');
+  const [alertSearchQuery, setAlertSearchQuery] = useState<string>('');
+  const [isAlertDropdownOpen, setIsAlertDropdownOpen] = useState<boolean>(false);
   const [alertCondition, setAlertCondition] = useState<PriceAlertCondition>('ABOVE');
   const [alertTargetInput, setAlertTargetInput] = useState<string>('');
+  const alertPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isAlertDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (alertPickerRef.current && !alertPickerRef.current.contains(e.target as Node)) {
+        setIsAlertDropdownOpen(false);
+        setAlertSearchQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isAlertDropdownOpen]);
+
+  const orderedAlertOptions = useMemo<AlertSymbolOption[]>(() => {
+    const map = new Map<string, AlertSymbolOption>();
+    for (const item of availableAlertSymbols) {
+      map.set(item.symbol, item);
+    }
+    const ordered: AlertSymbolOption[] = [];
+    const seen = new Set<string>();
+    const pushSym = (sym?: string) => {
+      if (!sym || seen.has(sym)) return;
+      seen.add(sym);
+      ordered.push(map.get(sym) || { symbol: sym, price: 0 });
+    };
+    pushSym(activeAssetSymbol);
+    favoriteSymbols.forEach(pushSym);
+    availableAlertSymbols.forEach((a) => pushSym(a.symbol));
+    return ordered;
+  }, [availableAlertSymbols, activeAssetSymbol, favoriteSymbols]);
+
+  const filteredAlertOptions = useMemo(() => {
+    const q = alertSearchQuery.trim().toLowerCase();
+    if (!q) return orderedAlertOptions.slice(0, 40);
+    return orderedAlertOptions
+      .filter(
+        (opt) =>
+          opt.symbol.toLowerCase().includes(q) ||
+          (opt.name && opt.name.toLowerCase().includes(q)) ||
+          (opt.category && opt.category.toLowerCase().includes(q))
+      )
+      .slice(0, 40);
+  }, [orderedAlertOptions, alertSearchQuery]);
 
   if (!isOpen) return null;
 
@@ -65,6 +119,29 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
   const effectiveAlertSymbol =
     alertSymbol || activeAssetSymbol || favoriteSymbols[0] || availableAlertSymbols[0]?.symbol || 'BTC/USD';
+
+  const selectedAlertOption =
+    orderedAlertOptions.find((o) => o.symbol === effectiveAlertSymbol) || null;
+
+  const formatAlertPrice = (opt: AlertSymbolOption | null) => {
+    if (!opt || !Number.isFinite(opt.price) || opt.price <= 0) return '';
+    const dec = typeof opt.decimals === 'number' ? opt.decimals : opt.price < 10 ? 4 : 2;
+    return opt.price.toLocaleString('en-US', {
+      minimumFractionDigits: dec,
+      maximumFractionDigits: dec,
+    });
+  };
+
+  const trimmedQueryUpper = alertSearchQuery.trim().toUpperCase();
+  const hasExactQueryMatch =
+    Boolean(trimmedQueryUpper) &&
+    orderedAlertOptions.some((o) => o.symbol.toUpperCase() === trimmedQueryUpper);
+
+  const handleSelectAlertSymbol = (sym: string) => {
+    setAlertSymbol(sym);
+    setAlertSearchQuery('');
+    setIsAlertDropdownOpen(false);
+  };
 
   const handleAddAlert = () => {
     if (!onAddPriceAlert) return;
@@ -442,50 +519,181 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  value={effectiveAlertSymbol}
-                  onChange={(e) => setAlertSymbol(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
-                >
-                  {Array.from(
-                    new Set([
-                      ...(activeAssetSymbol ? [activeAssetSymbol] : []),
-                      ...favoriteSymbols,
-                      ...availableAlertSymbols.map((a) => a.symbol),
-                    ])
-                  )
-                    .slice(0, 60)
-                    .map((sym) => (
-                      <option key={sym} value={sym}>
-                        {sym}
-                      </option>
-                    ))}
-                </select>
-                <select
-                  value={alertCondition}
-                  onChange={(e) => setAlertCondition(e.target.value as PriceAlertCondition)}
-                  className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-100 focus:outline-none focus:border-cyan-500"
-                >
-                  <option value="ABOVE">{isFr ? '≥ Au-dessus' : '≥ Above'}</option>
-                  <option value="BELOW">{isFr ? '≤ En-dessous' : '≤ Below'}</option>
-                </select>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={alertTargetInput}
-                  onChange={(e) => setAlertTargetInput(e.target.value)}
-                  placeholder={isFr ? 'Prix cible' : 'Target price'}
-                  className="flex-1 min-w-[80px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddAlert}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>{isFr ? 'Ajouter' : 'Add'}</span>
-                </button>
+              <div className="space-y-2">
+                {/* Searchable Asset Picker */}
+                <div ref={alertPickerRef} className="relative">
+                  <div className="relative flex items-center">
+                    <Search className="w-3.5 h-3.5 text-cyan-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={isAlertDropdownOpen ? alertSearchQuery : effectiveAlertSymbol}
+                      onFocus={() => {
+                        setIsAlertDropdownOpen(true);
+                        setAlertSearchQuery('');
+                      }}
+                      onChange={(e) => {
+                        setAlertSearchQuery(e.target.value);
+                        if (!isAlertDropdownOpen) setIsAlertDropdownOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setIsAlertDropdownOpen(false);
+                          setAlertSearchQuery('');
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (filteredAlertOptions.length > 0) {
+                            handleSelectAlertSymbol(filteredAlertOptions[0].symbol);
+                          } else if (trimmedQueryUpper) {
+                            handleSelectAlertSymbol(trimmedQueryUpper);
+                          }
+                        }
+                      }}
+                      placeholder={
+                        isFr
+                          ? 'Rechercher un actif (ex: NVDA, BTC, XAU/USD, Apple...)'
+                          : 'Search asset (e.g. NVDA, BTC, XAU/USD, Apple...)'
+                      }
+                      className={`w-full pl-8 pr-24 py-1.5 bg-slate-900 border rounded-lg text-[11px] font-mono text-slate-100 placeholder-slate-400 focus:outline-none transition-colors ${
+                        isAlertDropdownOpen
+                          ? 'border-cyan-500 ring-1 ring-cyan-500/25'
+                          : 'border-slate-700 hover:border-slate-600'
+                      }`}
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      {isAlertDropdownOpen && alertSearchQuery ? (
+                        <button
+                          type="button"
+                          onClick={() => setAlertSearchQuery('')}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-100 cursor-pointer"
+                          aria-label={isFr ? 'Effacer' : 'Clear'}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      ) : selectedAlertOption && formatAlertPrice(selectedAlertOption) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const dec =
+                              typeof selectedAlertOption.decimals === 'number'
+                                ? selectedAlertOption.decimals
+                                : selectedAlertOption.price < 10
+                                ? 4
+                                : 2;
+                            setAlertTargetInput(selectedAlertOption.price.toFixed(dec));
+                          }}
+                          title={
+                            isFr
+                              ? 'Cliquer pour pré-remplir avec le prix actuel'
+                              : 'Click to prefill with current price'
+                          }
+                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-mono text-cyan-300 tabular-nums transition-colors cursor-pointer"
+                        >
+                          {formatAlertPrice(selectedAlertOption)}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {isAlertDropdownOpen && (
+                    <div className="absolute left-0 right-0 bottom-full mb-1 z-30 bg-slate-950 border border-slate-700 rounded-xl shadow-2xl max-h-48 overflow-y-auto divide-y divide-slate-800/70">
+                      {filteredAlertOptions.map((opt) => {
+                        const isCurrent = opt.symbol === effectiveAlertSymbol;
+                        const priceText = formatAlertPrice(opt);
+                        return (
+                          <button
+                            key={opt.symbol}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleSelectAlertSymbol(opt.symbol);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] transition-colors cursor-pointer ${
+                              isCurrent
+                                ? 'bg-cyan-500/15 text-cyan-200'
+                                : 'text-slate-200 hover:bg-slate-800/80'
+                            }`}
+                          >
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span className="font-mono font-bold shrink-0">{opt.symbol}</span>
+                              {opt.name && opt.name !== opt.symbol && (
+                                <span className="text-[10px] text-slate-400 truncate">
+                                  {opt.name}
+                                </span>
+                              )}
+                            </div>
+                            {priceText && (
+                              <span className="font-mono text-[10px] text-slate-300 tabular-nums shrink-0">
+                                {priceText}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                      {trimmedQueryUpper && !hasExactQueryMatch && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectAlertSymbol(trimmedQueryUpper);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-[11px] text-cyan-300 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5 font-semibold">
+                            <Plus className="w-3 h-3" />
+                            {isFr
+                              ? `Utiliser « ${trimmedQueryUpper} »`
+                              : `Use "${trimmedQueryUpper}"`}
+                          </span>
+                        </button>
+                      )}
+                      {filteredAlertOptions.length === 0 && !trimmedQueryUpper && (
+                        <div className="px-3 py-2 text-[11px] text-slate-400 text-center">
+                          {isFr ? 'Aucun actif disponible' : 'No assets available'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Condition + Target Price + Add */}
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={alertCondition}
+                    onChange={(e) => setAlertCondition(e.target.value as PriceAlertCondition)}
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-100 focus:outline-none focus:border-cyan-500 shrink-0"
+                  >
+                    <option value="ABOVE">{isFr ? '≥ Au-dessus' : '≥ Above'}</option>
+                    <option value="BELOW">{isFr ? '≤ En-dessous' : '≤ Below'}</option>
+                  </select>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={alertTargetInput}
+                    onChange={(e) => setAlertTargetInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddAlert();
+                      }
+                    }}
+                    placeholder={
+                      selectedAlertOption && formatAlertPrice(selectedAlertOption)
+                        ? `${isFr ? 'Ex:' : 'e.g.'} ${formatAlertPrice(selectedAlertOption)}`
+                        : isFr
+                        ? 'Prix cible'
+                        : 'Target price'
+                    }
+                    className="flex-1 min-w-[80px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddAlert}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{isFr ? 'Ajouter' : 'Add'}</span>
+                  </button>
+                </div>
               </div>
 
               {priceAlerts.length > 0 && (

@@ -72,6 +72,17 @@ const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
   '1D': '1d',
 };
 
+const BINANCE_COOLDOWN_MS = 30 * 60_000;
+let binanceBlockedUntil = 0;
+
+function isBinanceBlocked(): boolean {
+  return Date.now() < binanceBlockedUntil;
+}
+
+function markBinanceBlocked(): void {
+  binanceBlockedUntil = Date.now() + BINANCE_COOLDOWN_MS;
+}
+
 /**
  * Fetch real historical candles from Binance REST API (100% Free, Open, Keyless)
  * Supports pagination via endTimeSec (exclusive upper timestamp in Unix seconds)
@@ -82,6 +93,7 @@ export async function fetchBinanceCandles(
   limit = 500,
   endTimeSec?: number
 ): Promise<Candle[] | null> {
+  if (isBinanceBlocked()) return null;
   const binanceSymbol = toBinancePair(symbol);
   if (!binanceSymbol) {
     return null;
@@ -96,7 +108,10 @@ export async function fetchBinanceCandles(
     }
 
     const res = await fetch(url);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 451 || res.status === 403) markBinanceBlocked();
+      return null;
+    }
 
     const rawData = await res.json();
     if (!Array.isArray(rawData) || rawData.length === 0) return null;
@@ -144,9 +159,13 @@ export async function fetchBinance24hTickers(): Promise<Record<string, {
   low24h: number;
   volume24h: string;
 }> | null> {
+  if (isBinanceBlocked()) return null;
   try {
     const res = await fetch('https://api.binance.com/api/v3/ticker/24hr');
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 451 || res.status === 403) markBinanceBlocked();
+      return null;
+    }
     const data = await res.json();
     if (!Array.isArray(data)) return null;
 
@@ -183,8 +202,8 @@ export async function fetchBinance24hTickers(): Promise<Record<string, {
     });
 
     return resultMap;
-  } catch (err) {
-    console.warn('Failed to fetch Binance 24h tickers:', err);
+  } catch {
+    markBinanceBlocked();
     return null;
   }
 }
@@ -197,6 +216,9 @@ export function connectBinanceStream(
   timeframe: Timeframe,
   onTick: (candle: Candle, livePrice: number) => void
 ): () => void {
+  if (isBinanceBlocked()) {
+    return () => {};
+  }
   const rawSymbol = toBinancePair(symbol);
   if (!rawSymbol) {
     return () => {};

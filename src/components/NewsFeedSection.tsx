@@ -18,7 +18,6 @@ import {
   Star,
 } from 'lucide-react';
 import { NewsItem } from '../types';
-import { fetchForexFactoryNews } from '../services/forexFactoryNewsService';
 import { getApiUrl } from '../utils/apiConfig';
 import { fetchNativeNews, shouldUseNativeDirectFeeds } from '../services/nativeApiFallback';
 import { formatNewsTimeWithOffset, parseNewsTimestampToMs } from '../utils/timezone';
@@ -639,36 +638,49 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
       if (forceRefresh) params.set('refresh', '1');
       const qs = params.toString();
 
-      const [rssRes, ffRes] = await Promise.allSettled([
-        shouldUseNativeDirectFeeds()
-          ? fetchNativeNews({
-              lang: feedLangScope,
-              preferredLang,
-              tickers: selectedTickers.length > 0 ? selectedTickers.slice(0, 5).join(',') : undefined,
-              forceRefresh,
-            }).then((r) => r.items)
-          : fetch(getApiUrl(`/api/news${qs ? `?${qs}` : ''}`), {
-              cache: 'no-store',
-              signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(9000) : undefined,
-            }).then(async (r) => (r.ok ? ((await r.json())?.items as NewsItem[]) : [])),
-        fetchForexFactoryNews(forceRefresh),
-      ]);
+      const rssItems = shouldUseNativeDirectFeeds()
+        ? await fetchNativeNews({
+            lang: feedLangScope,
+            preferredLang,
+            tickers: selectedTickers.length > 0 ? selectedTickers.slice(0, 5).join(',') : undefined,
+            forceRefresh,
+          }).then((r) => r.items)
+        : await fetch(getApiUrl(`/api/news${qs ? `?${qs}` : ''}`), {
+            cache: 'no-store',
+            signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(15000) : undefined,
+          }).then(async (r) => (r.ok ? ((await r.json())?.items as NewsItem[]) : []));
 
-      const rssItems = rssRes.status === 'fulfilled' && Array.isArray(rssRes.value) ? rssRes.value : [];
-      const ffItems = ffRes.status === 'fulfilled' && Array.isArray(ffRes.value) ? ffRes.value : [];
-
-      const combined: NewsItem[] = [...rssItems, ...ffItems];
+      const safeItems = Array.isArray(rssItems)
+        ? rssItems.filter(
+            (item) =>
+              item.source !== 'Forex Factory' &&
+              !String(item.title || '').startsWith('[Forex Factory]')
+          )
+        : [];
 
       // De-duplicate across titles, cover images, URL slugs, and near-duplicates while prioritizing chosen language
-      items = deduplicateNewsWithLanguagePriority(combined, preferredLang, (item) =>
+      items = deduplicateNewsWithLanguagePriority(safeItems, preferredLang, (item) =>
         parseNewsTimestampToMs(item.time_published)
       );
-    } catch (e) {
-      console.warn('Error loading live news:', e);
+    } catch (e: any) {
+      const msg = String(e?.message || '').toLowerCase();
+      const isBenignAbort =
+        e?.name === 'AbortError' ||
+        e?.name === 'TimeoutError' ||
+        msg.includes('aborted') ||
+        msg.includes('timed out');
+      if (!isBenignAbort) {
+        console.warn('Error loading live news:', e);
+      }
+      if (isBenignAbort && newsList.length > 0) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+        return;
+      }
       items = [];
     }
 
-    // Sort: published news (<= now) strictly newest-first, upcoming scheduled releases (> now) soonest-first
+    // Sort strictly newest-first within the last 48h
     const nowMs = Date.now();
     const preferredSortLang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
     items = items.filter((item) => {
@@ -706,7 +718,7 @@ export const NewsFeedSection: React.FC<NewsFeedSectionProps> = ({
   };
 
   useEffect(() => {
-    loadNews(true, newsList.length > 0);
+    loadNews(false, newsList.length > 0);
     const timer = setInterval(() => {
       if (!document.hidden) loadNews(false, true);
     }, 30000);

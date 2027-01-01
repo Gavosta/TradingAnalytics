@@ -1571,7 +1571,7 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
                 </div>
               ) : (
                 <div className="h-56 sm:h-72 w-full min-w-0">
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                     <AreaChart
                       data={equityCurveData}
                       margin={{ top: 10, right: 15, left: -5, bottom: 0 }}

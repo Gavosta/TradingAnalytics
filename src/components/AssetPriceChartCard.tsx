@@ -794,8 +794,8 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
             </button>
           </div>
         ) : (
-          <div className={`h-[260px] sm:h-[310px] w-full transition-opacity outline-none focus:outline-none [&_svg]:outline-none [&_.recharts-wrapper]:outline-none [&_.recharts-surface]:outline-none ${isLoading ? 'opacity-60' : 'opacity-100'}`}>
-            <ResponsiveContainer width="100%" height="100%">
+          <div className={`h-[260px] sm:h-[310px] w-full min-w-0 transition-opacity outline-none focus:outline-none [&_svg]:outline-none [&_.recharts-wrapper]:outline-none [&_.recharts-surface]:outline-none ${isLoading ? 'opacity-60' : 'opacity-100'}`}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
               <ComposedChart
                 data={series}
                 margin={{ top: 14, right: 16, left: 4, bottom: 4 }}

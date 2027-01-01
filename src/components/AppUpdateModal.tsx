@@ -169,10 +169,6 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
       })
     : null;
 
-  const cleanNotes = updateInfo?.releaseNotes
-    ? updateInfo.releaseNotes.replace(/\*\*|`/g, '').trim()
-    : null;
-
   const activeSizeBytes = isWin ? updateInfo?.winExeSizeBytes : updateInfo?.apkSizeBytes;
 
   return (
@@ -307,21 +303,9 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                     ? 'Votre application Android est déjà à jour.'
                     : 'Your Android app is already up to date.'
                   : isFr
-                  ? 'Votre version Web / PWA est à jour. Vous pouvez aussi télécharger l’installateur Windows (.exe) ou Android (.apk).'
-                  : 'Your Web / PWA version is up to date. You can also download the Windows (.exe) or Android (.apk) installer.'}
+                  ? 'Votre version Web / PWA est à jour. Vous pouvez aussi télécharger l’installateur Windows (.exe).'
+                  : 'Your Web / PWA version is up to date. You can also download the Windows (.exe) installer.'}
               </span>
-            </div>
-          )}
-
-          {/* Release notes */}
-          {cleanNotes && (
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 max-h-28 overflow-y-auto">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                {isFr ? 'Notes de version' : 'Release notes'}
-              </p>
-              <p className="text-[11px] text-slate-300 whitespace-pre-line leading-relaxed">
-                {cleanNotes}
-              </p>
             </div>
           )}
 
@@ -463,7 +447,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               </button>
             )}
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className={isWin ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
               <button
                 type="button"
                 onClick={onCheckNow}
@@ -474,7 +458,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 <span>{isFr ? 'Vérifier' : 'Check now'}</span>
               </button>
 
-              {isWin ? (
+              {isWin && (
                 <a
                   href={updateInfo?.winExeUrl || updateInfo?.releaseUrl || getGitHubReleasesUrl()}
                   target="_blank"
@@ -483,16 +467,6 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>{isFr ? 'Windows .exe' : 'Windows .exe'}</span>
-                </a>
-              ) : (
-                <a
-                  href={updateInfo?.apkUrl || updateInfo?.releaseUrl || getGitHubReleasesUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>{isFr ? 'GitHub APK' : 'GitHub APK'}</span>
                 </a>
               )}
             </div>

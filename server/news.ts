@@ -1,6 +1,6 @@
 import type { Express } from "express";
 
-const NEWS_CACHE_TTL_MS = 45_000;
+const NEWS_CACHE_TTL_MS = 90_000;
 const YAHOO_SEARCH_CACHE_TTL_MS = 3 * 60_000;
 const OG_HIT_TTL_MS = 6 * 3600_000;
 const OG_MISS_TTL_MS = 30 * 60_000;
@@ -8,7 +8,7 @@ const OG_CACHE_MAX_SIZE = 600;
 const OG_MAX_ENRICH_PER_REQUEST = 24;
 const OG_ENRICH_CONCURRENCY = 6;
 const OG_MAX_BYTES = 65_536;
-const RSS_CONCURRENCY = 8;
+const RSS_CONCURRENCY = 32;
 const liveNewsCacheByLang: Record<string, { items: any[]; syncedAt: string; timestamp: number }> = {};
 const yahooSearchCache = new Map<string, { items: any[]; timestamp: number }>();
 const ogImageCache = new Map<string, { url: string | null; expiresAt: number }>();
@@ -649,7 +649,7 @@ export function registerNewsRoutes(app: Express): void {
         },
         signal:
           typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
-            ? AbortSignal.timeout(4800)
+            ? AbortSignal.timeout(4000)
             : undefined,
       });
       if (!fetchRes.ok) return [];
@@ -721,7 +721,7 @@ export function registerNewsRoutes(app: Express): void {
       parsed.sort((a, b) => b._pubMs - a._pubMs);
       return parsed.slice(0, 18);
       }),
-      mapWithConcurrency(yahooSearchTasks, 2, (task) =>
+      mapWithConcurrency(yahooSearchTasks, 6, (task) =>
         fetchYahooSearchNews(task.query, task.feedLang, now, maxAgeMs, maxFutureMs)
       ),
     ]);
@@ -878,18 +878,17 @@ export function registerNewsRoutes(app: Express): void {
 
     const cleanedItems = allItems.slice(0, 140).map(({ _pubMs, ...rest }) => rest);
 
-    // Enrich missing cover images using allowlisted OpenGraph og:image extraction (cached, fast timeout)
-    const ogTargets = cleanedItems
-      .filter((item) => !item.banner_image && isOgAllowedUrl(item.url))
-      .slice(0, OG_MAX_ENRICH_PER_REQUEST);
-
-    if (ogTargets.length > 0) {
-      await mapWithConcurrency(ogTargets, OG_ENRICH_CONCURRENCY, async (item) => {
-        const ogUrl = await fetchOgImage(item.url);
-        if (ogUrl) {
-          item.banner_image = ogUrl;
+    // Attach already-cached OG images immediately; fetch uncached ones in the background so responses stay fast
+    const ogTargets: any[] = [];
+    for (const item of cleanedItems) {
+      if (!item.banner_image && isOgAllowedUrl(item.url)) {
+        const cachedOg = ogImageCache.get(item.url);
+        if (cachedOg && cachedOg.expiresAt > now) {
+          if (cachedOg.url) item.banner_image = cachedOg.url;
+        } else if (ogTargets.length < OG_MAX_ENRICH_PER_REQUEST) {
+          ogTargets.push(item);
         }
-      });
+      }
     }
 
     const payload = {
@@ -905,5 +904,14 @@ export function registerNewsRoutes(app: Express): void {
       return res.json({ ...cached, cached: true, stale: true });
     }
     res.json({ ...payload, cached: false });
+
+    if (ogTargets.length > 0) {
+      void mapWithConcurrency(ogTargets, OG_ENRICH_CONCURRENCY, async (item) => {
+        const ogUrl = await fetchOgImage(item.url);
+        if (ogUrl) {
+          item.banner_image = ogUrl;
+        }
+      });
+    }
   });
 }

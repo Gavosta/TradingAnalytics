@@ -17,9 +17,7 @@ import { Header } from './components/Header';
 import { DecisionEngineCard } from './components/DecisionEngineCard';
 import { AssetPriceChartCard } from './components/AssetPriceChartCard';
 import type { MacroEvent } from './components/EconomicDataSection';
-import { DailyWealthMindsetModal, getTodayDateKey } from './components/DailyWealthMindsetCard';
 import { AssetSearchAndFavoritesBar } from './components/AssetSearchAndFavoritesBar';
-import { NotificationsModal } from './components/NotificationsModal';
 import {
   checkExactAlarmPermission,
   checkNotificationPermission,
@@ -45,25 +43,110 @@ import {
 } from './utils/priceAlerts';
 import { TrendingUp, TrendingDown, Activity, Globe, Zap } from 'lucide-react';
 
+// Retry dynamic imports once on transient dev/network glitches, and reload once if a chunk hash went stale
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  key: string
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const reloadFlag = `lazy_retry_reloaded_${key}`;
+    try {
+      const mod = await factory();
+      try {
+        sessionStorage.removeItem(reloadFlag);
+      } catch {
+        // ignore storage restrictions
+      }
+      return mod;
+    } catch (err) {
+      // One quick retry for transient network hiccups
+      try {
+        await new Promise((r) => setTimeout(r, 250));
+        const mod = await factory();
+        try {
+          sessionStorage.removeItem(reloadFlag);
+        } catch {
+          // ignore
+        }
+        return mod;
+      } catch (retryErr) {
+        const msg = String((retryErr as Error)?.message || err || '');
+        const isChunkErr =
+          msg.includes('Failed to fetch dynamically imported module') ||
+          msg.includes('Importing a module script failed') ||
+          msg.includes('Loading chunk') ||
+          msg.includes('ChunkLoadError');
+        if (isChunkErr && typeof window !== 'undefined') {
+          let alreadyReloaded = false;
+          try {
+            alreadyReloaded = sessionStorage.getItem(reloadFlag) === '1';
+          } catch {
+            alreadyReloaded = true;
+          }
+          if (!alreadyReloaded) {
+            try {
+              sessionStorage.setItem(reloadFlag, '1');
+            } catch {
+              // ignore
+            }
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {});
+          }
+        }
+        throw retryErr;
+      }
+    }
+  });
+}
+
 // Code-split heavy tabs and optional tool modals so the initial mobile bundle stays lean
-const TradingJournalSection = lazy(() =>
-  import('./components/TradingJournalSection').then((m) => ({ default: m.TradingJournalSection }))
+const TradingJournalSection = lazyWithRetry(
+  () => import('./components/TradingJournalSection').then((m) => ({ default: m.TradingJournalSection })),
+  'journal'
 );
-const StockPortfolioSection = lazy(() =>
-  import('./components/StockPortfolioSection').then((m) => ({ default: m.StockPortfolioSection }))
+const StockPortfolioSection = lazyWithRetry(
+  () => import('./components/StockPortfolioSection').then((m) => ({ default: m.StockPortfolioSection })),
+  'portfolio'
 );
-const EconomicDataSection = lazy(() =>
-  import('./components/EconomicDataSection').then((m) => ({ default: m.EconomicDataSection }))
+const EconomicDataSection = lazyWithRetry(
+  () => import('./components/EconomicDataSection').then((m) => ({ default: m.EconomicDataSection })),
+  'macro'
 );
-const NewsFeedSection = lazy(() =>
-  import('./components/NewsFeedSection').then((m) => ({ default: m.NewsFeedSection }))
+const NewsFeedSection = lazyWithRetry(
+  () => import('./components/NewsFeedSection').then((m) => ({ default: m.NewsFeedSection })),
+  'news'
 );
-const TaxOptimizationSection = lazy(() =>
-  import('./components/TaxOptimizationSection').then((m) => ({ default: m.TaxOptimizationSection }))
+const TaxOptimizationSection = lazyWithRetry(
+  () => import('./components/TaxOptimizationSection').then((m) => ({ default: m.TaxOptimizationSection })),
+  'tax'
 );
-const MacroBasicsForDummiesCard = lazy(() =>
-  import('./components/MacroBasicsForDummiesCard').then((m) => ({ default: m.MacroBasicsForDummiesCard }))
+const MacroBasicsForDummiesCard = lazyWithRetry(
+  () => import('./components/MacroBasicsForDummiesCard').then((m) => ({ default: m.MacroBasicsForDummiesCard })),
+  'macro_basics'
 );
+const GoogleDriveBackupModal = lazyWithRetry(
+  () => import('./components/GoogleDriveBackupModal').then((m) => ({ default: m.GoogleDriveBackupModal })),
+  'drive_modal'
+);
+const NotificationsModal = lazyWithRetry(
+  () => import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal })),
+  'notif_modal'
+);
+const AppUpdateModal = lazyWithRetry(
+  () => import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal })),
+  'update_modal'
+);
+const DailyWealthMindsetModal = lazyWithRetry(
+  () => import('./components/DailyWealthMindsetCard').then((m) => ({ default: m.DailyWealthMindsetModal })),
+  'mindset_modal'
+);
+
+const getTodayDateKey = (date: Date = new Date()): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 const TabLoadingFallback: React.FC = () => (
   <div className="flex items-center justify-center py-16">
@@ -80,7 +163,7 @@ import { fetchForexFactoryEvents } from './services/forexFactoryService';
 import { fetchForexFactoryNews } from './services/forexFactoryNewsService';
 import { User } from './services/firebase';
 import { UserSavedData, SyncResult, mergeDriveData } from './services/userPersistence';
-import { GoogleDriveBackupModal, DriveSyncState } from './components/GoogleDriveBackupModal';
+import type { DriveSyncState } from './components/GoogleDriveBackupModal';
 import { GoogleDriveGate, GoogleDriveLoadingScreen } from './components/GoogleDriveGate';
 import {
   backupToGoogleDrive,
@@ -113,7 +196,6 @@ import {
   fetchNativeNews,
   shouldUseNativeDirectFeeds,
 } from './services/nativeApiFallback';
-import { AppUpdateModal } from './components/AppUpdateModal';
 import {
   checkForGitHubUpdate,
   isElectronWindows,
@@ -1667,11 +1749,23 @@ export default function App() {
         : Promise.resolve({}),
     ]);
 
-    setAssets((prevList) =>
-      prevList.map((asset) => {
+    setAssets((prevList) => {
+      let changed = false;
+      const nextList = prevList.map((asset) => {
         const binanceKey = toBinancePair(asset.symbol, asset.category);
         if (binanceKey && tickerMap && tickerMap[binanceKey]) {
           const data = tickerMap[binanceKey];
+          if (
+            asset.price === data.price &&
+            asset.change24h === data.change24h &&
+            asset.change24hAmount === data.change24hAmount &&
+            asset.high24h === data.high24h &&
+            asset.low24h === data.low24h &&
+            asset.volume24h === data.volume24h
+          ) {
+            return asset;
+          }
+          changed = true;
           return {
             ...asset,
             price: data.price,
@@ -1684,24 +1778,49 @@ export default function App() {
         }
         const pq = (publicQuoteMap as Record<string, any>)[asset.symbol];
         if (pq && pq.price > 0) {
+          const nextHigh = pq.high24h || asset.high24h;
+          const nextLow = pq.low24h || asset.low24h;
+          const nextVol = pq.volume24h || asset.volume24h;
+          if (
+            asset.price === pq.price &&
+            asset.change24h === pq.change24h &&
+            asset.change24hAmount === pq.change24hAmount &&
+            asset.high24h === nextHigh &&
+            asset.low24h === nextLow &&
+            asset.volume24h === nextVol
+          ) {
+            return asset;
+          }
+          changed = true;
           return {
             ...asset,
             price: pq.price,
             change24h: pq.change24h,
             change24hAmount: pq.change24hAmount,
-            high24h: pq.high24h || asset.high24h,
-            low24h: pq.low24h || asset.low24h,
-            volume24h: pq.volume24h || asset.volume24h,
+            high24h: nextHigh,
+            low24h: nextLow,
+            volume24h: nextVol,
           };
         }
         return asset;
-      })
-    );
+      });
+      return changed ? nextList : prevList;
+    });
 
     setActiveAsset((prev) => {
       const binanceKey = toBinancePair(prev.symbol, prev.category);
       if (binanceKey && tickerMap && tickerMap[binanceKey]) {
         const data = tickerMap[binanceKey];
+        if (
+          prev.price === data.price &&
+          prev.change24h === data.change24h &&
+          prev.change24hAmount === data.change24hAmount &&
+          prev.high24h === data.high24h &&
+          prev.low24h === data.low24h &&
+          prev.volume24h === data.volume24h
+        ) {
+          return prev;
+        }
         return {
           ...prev,
           price: data.price,
@@ -1714,14 +1833,27 @@ export default function App() {
       }
       const pq = (publicQuoteMap as Record<string, any>)[prev.symbol];
       if (pq && pq.price > 0) {
+        const nextHigh = pq.high24h || prev.high24h;
+        const nextLow = pq.low24h || prev.low24h;
+        const nextVol = pq.volume24h || prev.volume24h;
+        if (
+          prev.price === pq.price &&
+          prev.change24h === pq.change24h &&
+          prev.change24hAmount === pq.change24hAmount &&
+          prev.high24h === nextHigh &&
+          prev.low24h === nextLow &&
+          prev.volume24h === nextVol
+        ) {
+          return prev;
+        }
         return {
           ...prev,
           price: pq.price,
           change24h: pq.change24h,
           change24hAmount: pq.change24hAmount,
-          high24h: pq.high24h || prev.high24h,
-          low24h: pq.low24h || prev.low24h,
-          volume24h: pq.volume24h || prev.volume24h,
+          high24h: nextHigh,
+          low24h: nextLow,
+          volume24h: nextVol,
         };
       }
       return prev;
@@ -1739,11 +1871,23 @@ export default function App() {
       if (document.hidden) return;
       const tickerMap = await fetchBinance24hTickers().catch(() => null);
       if (!tickerMap) return;
-      setAssets((prevList) =>
-        prevList.map((asset) => {
+      setAssets((prevList) => {
+        let changed = false;
+        const nextList = prevList.map((asset) => {
           const binanceKey = toBinancePair(asset.symbol, asset.category);
           if (binanceKey && tickerMap[binanceKey]) {
             const data = tickerMap[binanceKey];
+            if (
+              asset.price === data.price &&
+              asset.change24h === data.change24h &&
+              asset.change24hAmount === data.change24hAmount &&
+              asset.high24h === data.high24h &&
+              asset.low24h === data.low24h &&
+              asset.volume24h === data.volume24h
+            ) {
+              return asset;
+            }
+            changed = true;
             return {
               ...asset,
               price: data.price,
@@ -1755,8 +1899,9 @@ export default function App() {
             };
           }
           return asset;
-        })
-      );
+        });
+        return changed ? nextList : prevList;
+      });
     };
 
     const fastBinanceInterval = setInterval(runBinanceTick, 5000);
@@ -2487,61 +2632,77 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Unified Account & Google Drive Storage Modal */}
-      <GoogleDriveBackupModal
-        isOpen={isDriveModalOpen}
-        onClose={() => setIsDriveModalOpen(false)}
-        currentUser={currentUser}
-        isConnected={driveConnected}
-        autoBackupEnabled={driveAutoBackup}
-        onToggleAutoBackup={handleToggleDriveAutoBackup}
-        driveStatus={driveStatus}
-        driveError={driveError}
-        lastBackupAt={driveLastBackupAt}
-        fileInfo={driveFileInfo}
-        currentCounts={currentBackupCounts}
-        onConnect={handleConnectDrive}
-        onBackupNow={handleBackupToDriveNow}
-        onRestoreNow={handleRestoreFromDrive}
-        onDeleteBackup={handleDeleteDriveBackup}
-        onSignOut={handleSignOutDrive}
-        onExportJson={handleExportLocalJson}
-        onImportJson={handleImportLocalJson}
-      />
-      <NotificationsModal
-        isOpen={isNotifModalOpen}
-        onClose={() => setIsNotifModalOpen(false)}
-        prefs={notifPrefs}
-        permissionStatus={notifPermission}
-        selectedImpacts={macroImpacts}
-        selectedCurrencies={macroCurrencies}
-        favoriteSymbols={newsTickers}
-        scheduledMacroCount={scheduledMacroCount}
-        exactAlarmStatus={exactAlarmStatus}
-        onRequestExactAlarm={handleRequestExactAlarm}
-        onToggleMaster={handleToggleNotificationsMaster}
-        onUpdatePrefs={handleUpdateNotificationPrefs}
-        onSendTest={handleSendTestNotification}
-        priceAlerts={priceAlerts}
-        availableAlertSymbols={assets.slice(0, 60).map((a) => ({ symbol: a.symbol, price: a.price }))}
-        activeAssetSymbol={activeAsset.symbol}
-        onAddPriceAlert={handleAddPriceAlert}
-        onDeletePriceAlert={handleDeletePriceAlert}
-        onResetPriceAlert={handleResetPriceAlert}
-        onMarkAllAlertsRead={handleMarkAllAlertsRead}
-      />
-      <AppUpdateModal
-        isOpen={isUpdateModalOpen}
-        onClose={() => setIsUpdateModalOpen(false)}
-        updateInfo={updateInfo}
-        isChecking={isCheckingUpdate}
-        onCheckNow={() => handleCheckForAppUpdate(false)}
-      />
-      <DailyWealthMindsetModal
-        isOpen={isMindsetModalOpen}
-        onClose={() => setIsMindsetModalOpen(false)}
-        dayKey={todayDateKey}
-      />
+      {/* Unified Account & Google Drive Storage Modal (lazy-mounted when open) */}
+      <Suspense fallback={null}>
+        {isDriveModalOpen && (
+          <GoogleDriveBackupModal
+            isOpen={isDriveModalOpen}
+            onClose={() => setIsDriveModalOpen(false)}
+            currentUser={currentUser}
+            isConnected={driveConnected}
+            autoBackupEnabled={driveAutoBackup}
+            onToggleAutoBackup={handleToggleDriveAutoBackup}
+            driveStatus={driveStatus}
+            driveError={driveError}
+            lastBackupAt={driveLastBackupAt}
+            fileInfo={driveFileInfo}
+            currentCounts={currentBackupCounts}
+            onConnect={handleConnectDrive}
+            onBackupNow={handleBackupToDriveNow}
+            onRestoreNow={handleRestoreFromDrive}
+            onDeleteBackup={handleDeleteDriveBackup}
+            onSignOut={handleSignOutDrive}
+            onExportJson={handleExportLocalJson}
+            onImportJson={handleImportLocalJson}
+          />
+        )}
+        {isNotifModalOpen && (
+          <NotificationsModal
+            isOpen={isNotifModalOpen}
+            onClose={() => setIsNotifModalOpen(false)}
+            prefs={notifPrefs}
+            permissionStatus={notifPermission}
+            selectedImpacts={macroImpacts}
+            selectedCurrencies={macroCurrencies}
+            favoriteSymbols={newsTickers}
+            scheduledMacroCount={scheduledMacroCount}
+            exactAlarmStatus={exactAlarmStatus}
+            onRequestExactAlarm={handleRequestExactAlarm}
+            onToggleMaster={handleToggleNotificationsMaster}
+            onUpdatePrefs={handleUpdateNotificationPrefs}
+            onSendTest={handleSendTestNotification}
+            priceAlerts={priceAlerts}
+            availableAlertSymbols={assets.map((a) => ({
+              symbol: a.symbol,
+              name: a.name,
+              category: a.category,
+              price: a.price,
+              decimals: a.decimals,
+            }))}
+            activeAssetSymbol={activeAsset.symbol}
+            onAddPriceAlert={handleAddPriceAlert}
+            onDeletePriceAlert={handleDeletePriceAlert}
+            onResetPriceAlert={handleResetPriceAlert}
+            onMarkAllAlertsRead={handleMarkAllAlertsRead}
+          />
+        )}
+        {isUpdateModalOpen && (
+          <AppUpdateModal
+            isOpen={isUpdateModalOpen}
+            onClose={() => setIsUpdateModalOpen(false)}
+            updateInfo={updateInfo}
+            isChecking={isCheckingUpdate}
+            onCheckNow={() => handleCheckForAppUpdate(false)}
+          />
+        )}
+        {isMindsetModalOpen && (
+          <DailyWealthMindsetModal
+            isOpen={isMindsetModalOpen}
+            onClose={() => setIsMindsetModalOpen(false)}
+            dayKey={todayDateKey}
+          />
+        )}
+      </Suspense>
       <OfflineIndicator />
     </div>
   );

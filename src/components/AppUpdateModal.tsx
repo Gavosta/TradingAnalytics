@@ -12,6 +12,7 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
   applyPwaUpdate,
   downloadAndInstallAndroidApk,
@@ -58,6 +59,8 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   useEffect(() => {
     setWindowsReadyToInstall(Boolean(updateInfo?.windowsDownloaded));
   }, [updateInfo?.windowsDownloaded, updateInfo?.latestTag]);
+
+  useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
@@ -173,7 +176,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
       onClick={onClose}
     >
       <div

@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { Download, Share, X, Smartphone } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const { language } = useLanguage();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useBodyScrollLock(isIOS && !isInstalled && !isInstallable && showIOSGuide);
 
   if (isInstalled) {
     return null;
@@ -40,7 +43,7 @@ export const PWAInstallButton: React.FC = () => {
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 overscroll-contain">
             <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-slate-100">

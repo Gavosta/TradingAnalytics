@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Calculator, X, Search, ArrowUpRight, ArrowDownRight, Check, Plus, Copy, ShieldAlert, Sparkles, Layers, DollarSign } from 'lucide-react';
 import { Asset, TradeScenario, Timeframe } from '../types';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface LotSizeCalculatorModalProps {
   isOpen: boolean;
@@ -150,6 +151,8 @@ export const LotSizeCalculatorModal: React.FC<LotSizeCalculatorModalProps> = ({
       setTakeProfitPrice(Number((selectedAsset.price * 0.98).toFixed(selectedAsset.decimals)));
     }
   }, [selectedAsset.symbol]);
+
+  useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
@@ -302,7 +305,7 @@ export const LotSizeCalculatorModal: React.FC<LotSizeCalculatorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md overscroll-contain">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Header */}
         <div className="px-5 py-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
@@ -332,7 +335,7 @@ export const LotSizeCalculatorModal: React.FC<LotSizeCalculatorModalProps> = ({
         </div>
 
         {/* Modal Content */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+        <div className="p-5 overflow-y-auto overscroll-contain space-y-5 flex-1">
           {/* Symbol Search & Selection Bar */}
           <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-3">
             <div className="flex items-center justify-between">

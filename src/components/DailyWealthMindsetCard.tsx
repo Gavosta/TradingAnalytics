@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 export type QuoteCategory = 'wealth' | 'investing' | 'trading' | 'psychology';
 
@@ -2344,18 +2345,20 @@ export const DailyWealthMindsetModal: React.FC<DailyWealthMindsetModalProps> = (
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useBodyScrollLock(isOpen);
+
   if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label="Pensée de Riche du Jour"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl shadow-2xl my-auto"
+        className="w-full max-w-4xl max-h-[92vh] overflow-y-auto overscroll-contain rounded-2xl shadow-2xl my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <DailyWealthMindsetCard onClose={onClose} dayKey={dayKey} />

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { StockPortfolioItem, DividendCalendarEvent, TradingJournalEntry } from '../types';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { getApiUrl } from '../utils/apiConfig';
 import { fetchPublicQuotes } from '../services/unifiedMarketData';
 import { fetchBinance24hTickers, toBinancePair } from '../services/realtimeMarket';
@@ -158,6 +159,8 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
   // Broker & CSV Import Modal State (zero client-side secret/password storage)
   const [isBrokerModalOpen, setIsBrokerModalOpen] = useState(false);
+
+  useBodyScrollLock(isModalOpen || isBrokerModalOpen);
   const [brokerTab, setBrokerTab] = useState<'CSV' | 'SECURITY'>('CSV');
   const [brokerSuccessMsg, setBrokerSuccessMsg] = useState<string | null>(null);
   const [brokerErrorMsg, setBrokerErrorMsg] = useState<string | null>(null);
@@ -1356,8 +1359,8 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
 
       {/* Modal Add / Edit Asset */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-750 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden relative animate-in fade-in zoom-in duration-200 my-2 sm:my-8 max-h-[92dvh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto overscroll-contain">
+          <div className="bg-slate-900 border border-slate-750 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden relative animate-in fade-in zoom-in duration-200 my-2 sm:my-8 max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between sticky top-0 z-10">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-100 flex items-center gap-2">
                 <Briefcase className="w-5 h-5 text-emerald-400 shrink-0" />
@@ -1610,8 +1613,8 @@ export const StockPortfolioSection: React.FC<StockPortfolioSectionProps> = ({
       )}
       {/* Broker & Platform Connection Modal */}
       {isBrokerModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-start sm:items-center justify-center p-2.5 sm:p-4 z-50 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200 my-2 sm:my-6 max-h-[92dvh] overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-start sm:items-center justify-center p-2.5 sm:p-4 z-50 overflow-y-auto overscroll-contain">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200 my-2 sm:my-6 max-h-[92dvh] overflow-y-auto overscroll-contain">
             {/* Modal Header */}
             <div className="p-4 sm:p-5 border-b border-slate-800 flex items-start sm:items-center justify-between gap-2 bg-slate-950/50 sticky top-0 z-10">
               <div className="flex items-start sm:items-center gap-3 min-w-0">

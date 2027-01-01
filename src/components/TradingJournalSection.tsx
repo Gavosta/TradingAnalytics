@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { TradingJournalEntry } from '../types';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
   BookOpen,
   Plus,
@@ -172,6 +173,8 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
 
   const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(null);
   const [selectedScreenshot, setSelectedScreenshot] = useState<string | null>(null);
+
+  useBodyScrollLock(isModalOpen || isImportModalOpen || Boolean(selectedScreenshot));
   const [successToast, setSuccessToast] = useState<string | null>(null);
 
   // Equity Curve Controls State
@@ -2028,8 +2031,8 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
 
       {/* Modal Form for Add/Edit Trade */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-750 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden relative animate-in fade-in zoom-in duration-200 my-2 sm:my-8 max-h-[92dvh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto overscroll-contain">
+          <div className="bg-slate-900 border border-slate-750 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden relative animate-in fade-in zoom-in duration-200 my-2 sm:my-8 max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between sticky top-0 z-10">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-100 flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-cyan-400 shrink-0" />
@@ -2374,8 +2377,8 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
 
       {/* CSV Import Modal */}
       {isImportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl sm:rounded-3xl max-w-2xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-2xl relative max-h-[92dvh] overflow-y-auto my-2 sm:my-4 flex flex-col">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto overscroll-contain animate-in fade-in">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl sm:rounded-3xl max-w-2xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-2xl relative max-h-[92dvh] overflow-y-auto overscroll-contain my-2 sm:my-4 flex flex-col">
             <button
               onClick={() => {
                 setIsImportModalOpen(false);
@@ -2572,7 +2575,7 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
       {selectedScreenshot && (
         <div
           onClick={() => setSelectedScreenshot(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/90 backdrop-blur-md cursor-pointer animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/90 backdrop-blur-md cursor-pointer overscroll-contain animate-in fade-in"
         >
           <div className="relative max-w-5xl max-h-[92dvh] overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-2 shadow-2xl">
             <button

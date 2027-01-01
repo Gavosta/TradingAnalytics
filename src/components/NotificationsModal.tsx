@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Bell, Calendar, Newspaper, Send, Star, X, AlertCircle, CheckCircle2, Target, Plus, Trash2, RotateCcw, Search } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { NEWS_NOTIF_SOURCES, type NotificationPrefs } from '../services/notificationsService';
 import type { PriceAlertCondition, PriceAlertRule } from '../utils/priceAlerts';
 
@@ -112,6 +113,8 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       .slice(0, 40);
   }, [orderedAlertOptions, alertSearchQuery]);
 
+  useBodyScrollLock(isOpen);
+
   if (!isOpen) return null;
 
   const triggeredAlerts = priceAlerts.filter((a) => a.triggered);
@@ -160,7 +163,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain"
       onClick={onClose}
     >
       <div
@@ -195,7 +198,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-4 overflow-y-auto">
+        <div className="p-4 space-y-4 overflow-y-auto overscroll-contain">
           {/* Triggered Price Alert Notifications Feed */}
           {triggeredAlerts.length > 0 && (
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2">

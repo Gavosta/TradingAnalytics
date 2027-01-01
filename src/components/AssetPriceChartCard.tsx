@@ -794,7 +794,7 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
             </button>
           </div>
         ) : (
-          <div className={`h-[260px] sm:h-[310px] w-full transition-opacity ${isLoading ? 'opacity-60' : 'opacity-100'}`}>
+          <div className={`h-[260px] sm:h-[310px] w-full transition-opacity outline-none focus:outline-none [&_svg]:outline-none [&_.recharts-wrapper]:outline-none [&_.recharts-surface]:outline-none ${isLoading ? 'opacity-60' : 'opacity-100'}`}>
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={series}
@@ -1012,7 +1012,7 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
                   />
                 ) : chartType === 'area' && !isCompareMode ? (
                   <Area
-                    type="monotone"
+                    type="linear"
                     dataKey="close"
                     stroke={strokeColor}
                     strokeWidth={2}
@@ -1036,7 +1036,7 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
                   />
                 ) : (
                   <Line
-                    type="monotone"
+                    type="linear"
                     dataKey={isCompareMode ? 'mainPct' : 'close'}
                     stroke={strokeColor}
                     strokeWidth={2}
@@ -1062,7 +1062,7 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
                 {/* Compare Overlay Line */}
                 {isCompareMode && (
                   <Line
-                    type="monotone"
+                    type="linear"
                     dataKey="comparePct"
                     stroke="#60a5fa"
                     strokeWidth={1.8}

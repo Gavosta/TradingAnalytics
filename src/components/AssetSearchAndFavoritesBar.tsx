@@ -49,6 +49,7 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [favCategoryFilter, setFavCategoryFilter] = useState<string>('all');
   const [filterMode, setFilterMode] = useState<'all' | 'gainers' | 'losers'>('all');
   const [notification, setNotification] = useState<string | null>(null);
 
@@ -86,8 +87,8 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
     return map;
   }, [assets]);
 
-  // Favorite assets list
-  const favoriteAssets = useMemo(() => {
+  // All resolved favorites + directional counts before filtering
+  const allFavoriteAssets = useMemo(() => {
     const list: Asset[] = [];
     favoriteSymbols.forEach((sym) => {
       const found = assetMap.get(sym);
@@ -108,15 +109,84 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
         });
       }
     });
+    return list;
+  }, [favoriteSymbols, assetMap]);
 
+  const availableFavCategories = useMemo(() => {
+    const counts = new Map<AssetCategory, number>();
+    allFavoriteAssets.forEach((a) => {
+      counts.set(a.category, (counts.get(a.category) || 0) + 1);
+    });
+    return Array.from(counts.entries());
+  }, [allFavoriteAssets]);
+
+  // Reset category filter if that category no longer has any favorites
+  useEffect(() => {
+    if (
+      favCategoryFilter !== 'all' &&
+      !allFavoriteAssets.some((a) => a.category === favCategoryFilter)
+    ) {
+      setFavCategoryFilter('all');
+    }
+  }, [allFavoriteAssets, favCategoryFilter]);
+
+  const categoryScopedFavorites = useMemo(() => {
+    if (favCategoryFilter === 'all') return allFavoriteAssets;
+    return allFavoriteAssets.filter((a) => a.category === favCategoryFilter);
+  }, [allFavoriteAssets, favCategoryFilter]);
+
+  const gainersCount = useMemo(
+    () => categoryScopedFavorites.filter((a) => a.change24h > 0).length,
+    [categoryScopedFavorites]
+  );
+  const losersCount = useMemo(
+    () => categoryScopedFavorites.filter((a) => a.change24h < 0).length,
+    [categoryScopedFavorites]
+  );
+
+  // Filtered favorite assets list
+  const favoriteAssets = useMemo(() => {
     if (filterMode === 'gainers') {
-      return list.filter((a) => a.change24h > 0);
+      return categoryScopedFavorites.filter((a) => a.change24h > 0);
     }
     if (filterMode === 'losers') {
-      return list.filter((a) => a.change24h < 0);
+      return categoryScopedFavorites.filter((a) => a.change24h < 0);
     }
-    return list;
-  }, [favoriteSymbols, assetMap, filterMode]);
+    return categoryScopedFavorites;
+  }, [categoryScopedFavorites, filterMode]);
+
+  const formatCategoryLabel = (cat: AssetCategory) => {
+    if (language === 'fr') {
+      switch (cat) {
+        case 'indices':
+          return 'Indices';
+        case 'commodities':
+          return 'Matières 1ères';
+        case 'crypto':
+          return 'Crypto';
+        case 'forex':
+          return 'Forex';
+        case 'stocks':
+          return 'Actions';
+        default:
+          return cat;
+      }
+    }
+    switch (cat) {
+      case 'indices':
+        return 'Indices';
+      case 'commodities':
+        return 'Commodities';
+      case 'crypto':
+        return 'Crypto';
+      case 'forex':
+        return 'Forex';
+      case 'stocks':
+        return 'Stocks';
+      default:
+        return cat;
+    }
+  };
 
   // Filtered search results
   const searchResults = useMemo(() => {
@@ -477,148 +547,221 @@ export const AssetSearchAndFavoritesBar: React.FC<AssetSearchAndFavoritesBarProp
 
         </div>
 
-        {/* Favorites Watchlist Section (Hairline separated inside unified panel) */}
-        <div className="border-t border-slate-800 px-3.5 sm:px-4 py-3 sm:py-3.5 relative z-10">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-200">
-                {language === 'fr' ? 'Favoris' : 'Watchlist'}
-              </span>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="text-slate-400 font-mono tabular-nums">
-                {favoriteAssets.length} {language === 'fr' ? (favoriteAssets.length > 1 ? 'actifs' : 'actif') : (favoriteAssets.length > 1 ? 'assets' : 'asset')}
-              </span>
+        {/* Favorites Watchlist Section (Compact, organized for small or large watchlists) */}
+        <div className="border-t border-slate-800 px-3 sm:px-4 py-2.5 relative z-10">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 text-xs shrink-0">
+                <span className="font-semibold text-slate-100">
+                  {language === 'fr' ? 'Favoris' : 'Watchlist'}
+                </span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-400 font-mono text-[11px] tabular-nums">
+                  {allFavoriteAssets.length}
+                </span>
+              </div>
+
+              {/* Compact Category Tabs (only shown when user has multiple categories) */}
+              {availableFavCategories.length > 1 && (
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setFavCategoryFilter('all')}
+                    className={`px-2 py-0.5 rounded-md font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      favCategoryFilter === 'all'
+                        ? 'bg-slate-800 text-cyan-300'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                  >
+                    {language === 'fr' ? 'Toutes' : 'All'}
+                  </button>
+                  {availableFavCategories.map(([cat, count]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFavCategoryFilter(cat)}
+                      className={`px-2 py-0.5 rounded-md font-medium whitespace-nowrap transition-colors flex items-center gap-1 cursor-pointer ${
+                        favCategoryFilter === cat
+                          ? 'bg-slate-800 text-cyan-300'
+                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <span>{formatCategoryLabel(cat)}</span>
+                      <span className="font-mono text-[10px] opacity-65 tabular-nums">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-2">
-              {/* Quick Filter: All vs Gainers vs Losers */}
-              <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px]">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Compact Gainers / Losers filter */}
+              <div className="flex items-center bg-slate-950 p-0.5 rounded-md border border-slate-800 text-[11px]">
                 <button
+                  type="button"
                   onClick={() => setFilterMode('all')}
-                  className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`px-2 py-0.5 rounded font-medium whitespace-nowrap transition-colors flex items-center gap-1 cursor-pointer ${
                     filterMode === 'all'
                       ? 'bg-slate-800 text-slate-100'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {language === 'fr' ? 'Tous' : 'All'}
+                  <span>{language === 'fr' ? 'Tous' : 'All'}</span>
+                  <span className="font-mono text-[10px] opacity-70 tabular-nums">{categoryScopedFavorites.length}</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setFilterMode('gainers')}
-                  className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap transition-colors flex items-center gap-1 cursor-pointer ${
+                  className={`px-2 py-0.5 rounded font-medium whitespace-nowrap transition-colors flex items-center gap-1 cursor-pointer ${
                     filterMode === 'gainers'
                       ? 'bg-emerald-500/15 text-emerald-300'
                       : 'text-slate-400 hover:text-emerald-300'
                   }`}
                 >
-                  <TrendingUp className="w-3 h-3" />
-                  <span>{language === 'fr' ? 'Haussiers' : 'Gainers'}</span>
+                  <TrendingUp className="w-3 h-3 shrink-0" />
+                  <span className="hidden xs:inline">{language === 'fr' ? 'Hausse' : 'Up'}</span>
+                  <span className="font-mono text-[10px] opacity-80 tabular-nums">{gainersCount}</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setFilterMode('losers')}
-                  className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap transition-colors flex items-center gap-1 cursor-pointer ${
+                  className={`px-2 py-0.5 rounded font-medium whitespace-nowrap transition-colors flex items-center gap-1 cursor-pointer ${
                     filterMode === 'losers'
                       ? 'bg-rose-500/15 text-rose-300'
                       : 'text-slate-400 hover:text-rose-300'
                   }`}
                 >
-                  <TrendingDown className="w-3 h-3" />
-                  <span>{language === 'fr' ? 'Baissiers' : 'Losers'}</span>
+                  <TrendingDown className="w-3 h-3 shrink-0" />
+                  <span className="hidden xs:inline">{language === 'fr' ? 'Baisse' : 'Down'}</span>
+                  <span className="font-mono text-[10px] opacity-80 tabular-nums">{losersCount}</span>
                 </button>
               </div>
 
-              {favoriteAssets.length === 0 && (
+              {allFavoriteAssets.length === 0 && (
                 <button
+                  type="button"
                   onClick={handleQuickAddMajorFavorites}
-                  className="flex items-center gap-1 text-xs font-semibold px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
                   <span>{language === 'fr' ? 'Ajouter actifs majeurs' : 'Add major assets'}</span>
                 </button>
               )}
             </div>
           </div>
 
-          {/* Favorite Assets Dynamic Tiles Grid */}
+          {/* Favorite Assets: Compact single-line grid (max 4 rows tall, scrollable for large lists) */}
           {favoriteAssets.length > 0 ? (
-            <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 gap-2">
+            <div className="max-h-[156px] overflow-y-auto pr-0.5 grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-1.5">
               {favoriteAssets.map((asset) => {
                 const isSelected = activeAsset.symbol === asset.symbol;
                 const isPos = asset.change24h >= 0;
+                const changeFormatted = Number.isFinite(asset.change24h)
+                  ? `${isPos ? '+' : ''}${asset.change24h.toFixed(2)}%`
+                  : '0.00%';
 
                 return (
                   <div
                     key={asset.symbol}
+                    role="button"
+                    tabIndex={0}
+                    title={asset.name && asset.name !== asset.symbol ? `${asset.symbol} — ${asset.name}` : asset.symbol}
                     onClick={() => onSelectAsset(asset)}
-                    className={`group relative flex flex-col items-start px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors min-w-0 ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectAsset(asset);
+                      }
+                    }}
+                    className={`group flex items-center justify-between gap-2 h-9 px-2.5 rounded-lg border text-left cursor-pointer transition-colors duration-150 min-w-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
                       isSelected
-                        ? 'bg-slate-800/90 border-cyan-500/60'
-                        : 'bg-slate-950/70 border-slate-800 hover:border-slate-700 hover:bg-slate-850'
+                        ? 'bg-cyan-500/12 border-cyan-500/60'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/60'
                     }`}
                   >
-                    {/* Top Line: Symbol + Remove Star */}
-                    <div className="w-full flex items-center justify-between gap-1 mb-1 min-w-0">
-                      <span
-                        className={`font-mono text-xs font-bold tracking-tight truncate ${
-                          isSelected ? 'text-cyan-300' : 'text-slate-100 group-hover:text-cyan-300'
-                        }`}
-                      >
-                        {asset.symbol}
-                      </span>
-                      <button
-                        title={language === 'fr' ? 'Retirer des favoris' : 'Remove from favorites'}
-                        onClick={(e) => handleToggleFavorite(e, asset.symbol)}
-                        className="opacity-60 hover:opacity-100 transition-opacity p-0.5 -mr-0.5 rounded hover:bg-slate-700/60 shrink-0"
-                      >
-                        <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                      </button>
-                    </div>
+                    <span
+                      className={`font-mono text-xs font-bold tracking-tight truncate shrink-0 ${
+                        isSelected ? 'text-cyan-300' : 'text-slate-100 group-hover:text-white'
+                      }`}
+                    >
+                      {asset.symbol}
+                    </span>
 
-                    {/* Bottom Line: Real Live Price + Change % */}
-                    <div className="w-full flex items-baseline justify-between gap-1 min-w-0">
-                      <span className="font-mono text-[11px] sm:text-xs font-semibold text-slate-200 truncate tabular-nums">
+                    <div className="flex items-center gap-2 shrink-0 min-w-0">
+                      <span className="font-mono text-xs font-medium text-slate-200 tabular-nums">
                         {asset.price.toLocaleString('en-US', {
                           minimumFractionDigits: asset.decimals,
                           maximumFractionDigits: asset.decimals,
                         })}
                       </span>
                       <span
-                        className={`font-mono text-[10px] font-semibold flex items-center shrink-0 tabular-nums ${
+                        className={`font-mono text-[11px] font-semibold flex items-center gap-0.5 tabular-nums w-[58px] justify-end ${
                           isPos ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
-                        {isPos ? '+' : ''}
-                        {asset.change24h}%
+                        {isPos ? (
+                          <ArrowUpRight className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <ArrowDownRight className="w-3 h-3 shrink-0" />
+                        )}
+                        {changeFormatted}
                       </span>
+                      <button
+                        type="button"
+                        aria-label={language === 'fr' ? `Retirer ${asset.symbol} des favoris` : `Remove ${asset.symbol} from favorites`}
+                        title={language === 'fr' ? 'Retirer des favoris' : 'Remove from favorites'}
+                        onClick={(e) => handleToggleFavorite(e, asset.symbol)}
+                        className="p-0.5 rounded text-slate-500 opacity-50 group-hover:opacity-100 hover:text-rose-400 hover:bg-slate-700/60 transition-colors cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
                 );
               })}
             </div>
+          ) : allFavoriteAssets.length > 0 ? (
+            <div className="px-3 py-3 text-center rounded-lg border border-dashed border-slate-800 bg-slate-950/30 flex items-center justify-center gap-3">
+              <p className="text-xs text-slate-400">
+                {language === 'fr'
+                  ? 'Aucun favori ne correspond à ce filtre.'
+                  : 'No favorites match this filter.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterMode('all');
+                  setFavCategoryFilter('all');
+                }}
+                className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer"
+              >
+                {language === 'fr' ? 'Réinitialiser' : 'Reset'}
+              </button>
+            </div>
           ) : (
-            <div className="p-6 text-center bg-slate-950/40 rounded-xl border border-dashed border-slate-800">
-            <Star className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-300 mb-1">
-              {language === 'fr'
-                ? 'Aucun actif dans vos favoris pour le moment'
-                : 'No assets in your favorites currently'}
-            </p>
-            <p className="text-xs text-slate-500 mb-3">
-              {language === 'fr'
-                ? 'Recherchez un actif ci-dessus et cliquez sur l’étoile ⭐ pour le garder sous la main avec son prix en direct et ses décisions synchronisées.'
-                : 'Search any asset above and click the star ⭐ to keep it pinned with live price and decision sync.'}
-            </p>
-            <button
-              onClick={handleQuickAddMajorFavorites}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-500/20 transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              {language === 'fr'
-                ? 'Ajouter les favoris indispensables (NAS100, US500, Gold, BTC, EUR/USD, NVDA)'
-                : 'Add essential favorites (NAS100, US500, Gold, BTC, EUR/USD, NVDA)'}
-            </button>
-          </div>
-        )}
+            <div className="p-4 text-center bg-slate-950/40 rounded-lg border border-dashed border-slate-800">
+              <p className="text-xs font-semibold text-slate-300 mb-1">
+                {language === 'fr'
+                  ? 'Aucun actif dans vos favoris pour le moment'
+                  : 'No assets in your favorites currently'}
+              </p>
+              <p className="text-[11px] text-slate-500 mb-2.5">
+                {language === 'fr'
+                  ? 'Recherchez un actif ci-dessus et cliquez sur l’étoile pour le garder sous la main.'
+                  : 'Search any asset above and click the star to keep it pinned.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleQuickAddMajorFavorites}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {language === 'fr'
+                  ? 'Ajouter les favoris indispensables'
+                  : 'Add essential favorites'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

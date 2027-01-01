@@ -548,7 +548,7 @@ export function registerMarketRoutes(app: Express): void {
   // Google Finance-style range chart endpoint (real Yahoo Finance data across 1D/5D/1M/6M/YTD/1Y/5Y/MAX)
   const CHART_RANGE_MAP: Record<string, { interval: string; range: string; fallbackInterval?: string }> = {
     "1D": { interval: "5m", range: "1d" },
-    "5D": { interval: "15m", range: "5d" },
+    "5D": { interval: "5m", range: "5d", fallbackInterval: "15m" },
     "1M": { interval: "1h", range: "1mo", fallbackInterval: "1d" },
     "6M": { interval: "1d", range: "6mo" },
     YTD: { interval: "1d", range: "ytd" },

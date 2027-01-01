@@ -32,7 +32,7 @@ export interface AssetChartData {
 
 const RANGE_TO_YAHOO: Record<ChartRange, { interval: string; range: string }> = {
   '1D': { interval: '5m', range: '1d' },
-  '5D': { interval: '15m', range: '5d' },
+  '5D': { interval: '5m', range: '5d' },
   '1M': { interval: '1h', range: '1mo' },
   '6M': { interval: '1d', range: '6mo' },
   YTD: { interval: '1d', range: 'ytd' },
@@ -141,6 +141,7 @@ export async function fetchAssetChart(
         attempts.push({ interval: '5m', range: '5d' });
         attempts.push({ interval: '15m', range: '1mo' });
       } else if (range === '5D') {
+        attempts.push({ interval: '15m', range: '5d' });
         attempts.push({ interval: '15m', range: '1mo' });
       }
 

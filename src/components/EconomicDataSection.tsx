@@ -1199,9 +1199,6 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                                       <span className="font-semibold text-slate-200 text-xs">
                                         {evt.event}
                                       </span>
-                                      <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-slate-950 border border-slate-800 rounded">
-                                        {evt.category}
-                                      </span>
                                     </div>
 
                                     <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">

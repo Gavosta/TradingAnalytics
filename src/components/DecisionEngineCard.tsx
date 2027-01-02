@@ -616,17 +616,6 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
       {/* Tab 5: FED, CPI, NFP & FOMC Calendar */}
       {activeTab === 'calendar_fomc' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
-            <div className="flex items-center gap-1.5 font-mono text-cyan-300">
-              <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-              <span>{language === 'fr' ? "Heure locale de l'appareil" : 'Device local time'}</span>
-            </div>
-            <span className="text-[11px] font-mono text-emerald-400 font-semibold flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {language === 'fr' ? 'Dates & Heures Locales' : 'Local Dates & Times'}
-            </span>
-          </div>
-
           <div className="grid grid-cols-1 gap-2.5">
             {(() => {
               const upcomingEvents = decision.economicEvents

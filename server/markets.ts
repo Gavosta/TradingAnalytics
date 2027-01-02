@@ -1,7 +1,7 @@
 import type { Express } from "express";
 
 const MAX_CANDLES_CACHE_ENTRIES = 250;
-const MAX_QUOTES_CACHE_ENTRIES = 400;
+const MAX_QUOTES_CACHE_ENTRIES = 800;
 const MAX_QUOTES_PER_REQUEST = 60;
 const SYMBOL_ALLOWED_REGEX = /^[A-Z0-9._^=\-/!]{1,24}$/;
 
@@ -685,7 +685,9 @@ export function registerMarketRoutes(app: Express): void {
       const payload = {
         symbol,
         yahooSymbol: attempt.sym,
-        name: String(meta.longName || meta.shortName || symbol),
+        name: String(meta.longName || meta.shortName || symbol)
+          .replace(/\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{2,4}\b/gi, "")
+          .trim(),
         currency: String(meta.currency || "USD"),
         exchange: String(meta.exchangeName || ""),
         range: rangeKey,

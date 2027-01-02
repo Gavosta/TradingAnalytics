@@ -870,14 +870,6 @@ export const TradingJournalSection: React.FC<TradingJournalSectionProps> = ({
                 ({periodFilter !== 'ALL' || filterStatus !== 'ALL' || searchQuery ? (language === 'fr' ? 'vue filtrée' : 'filtered view') : (language === 'fr' ? 'global' : 'all entries')})
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono text-slate-400">
-              <span className="text-slate-500">{language === 'fr' ? 'Global Journal :' : 'All Trades :'} </span>
-              <span className="text-slate-300">W/L: <strong className="text-cyan-300 font-bold">{globalWinLossRatio}</strong></span>
-              <span className="text-slate-600">|</span>
-              <span>P&L: <strong className={globalTotalProfitLoss >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{globalTotalProfitLoss >= 0 ? `+$${globalTotalProfitLoss.toFixed(2)}` : `-$${Math.abs(globalTotalProfitLoss).toFixed(2)}`}</strong></span>
-              <span className="text-slate-600">|</span>
-              <span>Moy: <strong className={globalAverageTradeReturn >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{globalAverageTradeReturn >= 0 ? `+$${globalAverageTradeReturn.toFixed(2)}` : `-$${Math.abs(globalAverageTradeReturn).toFixed(2)}`}</strong></span>
-            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

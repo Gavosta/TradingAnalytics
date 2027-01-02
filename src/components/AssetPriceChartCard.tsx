@@ -259,10 +259,6 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
   const formatFullTimestamp = useCallback(
     (unixSec: number) => {
       const dt = new Date(unixSec * 1000);
-      const offsetMin = -dt.getTimezoneOffset();
-      const sign = offsetMin >= 0 ? '+' : '-';
-      const absH = Math.floor(Math.abs(offsetMin) / 60);
-      const utcLabel = `UTC${sign}${absH}`;
       if (range === '1D' || range === '5D') {
         const day = dt.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
         const clock = dt.toLocaleTimeString(locale, {
@@ -270,13 +266,13 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
           minute: '2-digit',
           second: '2-digit',
         });
-        return `${day}, ${isFr ? clock.replace(':', ' h ').replace(':', ' min ') + ' s' : clock} ${utcLabel}`;
+        return `${day}, ${isFr ? clock.replace(':', ' h ').replace(':', ' min ') + ' s' : clock}`;
       }
-      return `${dt.toLocaleDateString(locale, {
+      return dt.toLocaleDateString(locale, {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
-      })} · ${utcLabel}`;
+      });
     },
     [range, locale, isFr]
   );
@@ -402,11 +398,12 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg sm:text-xl font-semibold text-slate-100 leading-tight truncate">
-              {activeChartData?.name || asset.name || asset.symbol}
+              {(activeChartData?.name || asset.name || asset.symbol)
+                .replace(/\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{2,4}\b/gi, '')
+                .trim()}
             </h2>
             <span className="text-xs font-mono text-slate-400">
               {asset.symbol}
-              {activeChartData?.exchange ? ` · ${activeChartData.exchange}` : ''}
             </span>
           </div>
 
@@ -447,8 +444,6 @@ export const AssetPriceChartCard: React.FC<AssetPriceChartCardProps> = ({
           {/* Timestamp Line */}
           <p className="text-xs text-slate-400 tabular-nums">
             {formatFullTimestamp(displayedTime)}
-            {activeChartData?.currency ? ` · ${activeChartData.currency}` : ''}
-            {activeChartData?.provider ? ` · ${activeChartData.provider}` : ''}
           </p>
         </div>
 

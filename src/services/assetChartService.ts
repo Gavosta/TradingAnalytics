@@ -208,7 +208,9 @@ export async function fetchAssetChart(
         const payload: AssetChartData = {
           symbol: cleanSym,
           yahooSymbol: ySym,
-          name: String(meta.longName || meta.shortName || cleanSym),
+          name: String(meta.longName || meta.shortName || cleanSym)
+            .replace(/\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{2,4}\b/gi, '')
+            .trim(),
           currency: String(meta.currency || 'USD'),
           exchange: String(meta.exchangeName || ''),
           range,

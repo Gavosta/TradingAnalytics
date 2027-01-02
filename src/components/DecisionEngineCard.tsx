@@ -54,6 +54,14 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
   };
 
   const [lastSyncTime, setLastSyncTime] = useState<string>(() => formatNowTime());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (!document.hidden) setNowMs(Date.now());
+    }, 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Reflect the actual time of the latest market/confluence data update (not a fake wall clock)
   const latestCandleTime = candles.length > 0 ? candles[candles.length - 1].time : 0;
@@ -620,74 +628,124 @@ export const DecisionEngineCard: React.FC<DecisionEngineCardProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-2.5">
-            {decision.economicEvents.length === 0 ? (
-              <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-lg text-center text-xs text-slate-400">
-                {language === 'fr'
-                  ? 'Aucune annonce macro ne correspond à vos devises favorites ni à vos filtres Macro.'
-                  : 'No macro events match your favorited currencies or Macro filters.'}
-              </div>
-            ) : decision.economicEvents.map((evt) => {
-              let displayDate = evt.date || '';
-              let displayTime = evt.time;
+            {(() => {
+              const upcomingEvents = decision.economicEvents
+                .map((evt) => {
+                  let displayDate = evt.date || '';
+                  let displayTime = evt.time;
+                  let isToday = false;
+                  let eventUtcMs: number | null = null;
 
-              if (evt.rawDate && evt.rawTimeUtc) {
-                const formatted = formatWithTimezone(evt.rawDate, evt.rawTimeUtc, utcOffsetHours, language === 'en' ? 'en' : 'fr');
-                displayDate = formatted.formattedDate;
-                displayTime = formatted.formattedTime;
+                  if (evt.rawDate && evt.rawTimeUtc) {
+                    const formatted = formatWithTimezone(evt.rawDate, evt.rawTimeUtc, utcOffsetHours, language === 'en' ? 'en' : 'fr');
+                    displayDate = formatted.formattedDate;
+                    displayTime = formatted.formattedTime;
+                    isToday = formatted.isToday;
+                    eventUtcMs = formatted.utcTimestampMs;
+                  }
+
+                  const actualVal = (evt.actual || '').trim();
+                  const hasActual = actualVal !== '' && actualVal !== '-';
+                  const isPast = hasActual || (eventUtcMs !== null && eventUtcMs < nowMs);
+
+                  return { evt, displayDate, displayTime, isToday, eventUtcMs, isPast };
+                })
+                .filter((item) => !item.isPast)
+                .sort((a, b) => (a.eventUtcMs ?? Infinity) - (b.eventUtcMs ?? Infinity));
+
+              if (upcomingEvents.length === 0) {
+                return (
+                  <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-lg text-center text-xs text-slate-400">
+                    {language === 'fr'
+                      ? 'Aucune annonce macro à venir ne correspond à vos devises favorites ni à vos filtres Macro.'
+                      : 'No upcoming macro events match your favorited currencies or Macro filters.'}
+                  </div>
+                );
               }
 
-              return (
-                <div
-                  key={evt.id}
-                  className="p-3.5 bg-slate-950/90 rounded-lg border border-slate-800 flex flex-col md:flex-row md:items-center justify-between text-xs gap-3 hover:border-slate-700 transition-colors"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    {/* Date & Time Badges */}
-                    <div className="flex flex-wrap sm:flex-col gap-1.5 shrink-0">
-                      <div className="flex items-center gap-1.5 font-mono text-cyan-400 font-bold bg-cyan-950/40 px-2.5 py-1 rounded border border-cyan-800/40 text-[11px]">
-                        <Calendar className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                        <span>{displayDate}</span>
+              return upcomingEvents.map(({ evt, displayDate, displayTime, isToday }) => {
+                const isHighImpact = evt.impact === 'FORT';
+                const cardStyle = isHighImpact
+                  ? `bg-rose-500/15 border-rose-500/40 hover:bg-rose-500/20 hover:border-rose-400/60${isToday ? ' border-l-4 border-l-emerald-400' : ''}`
+                  : isToday
+                  ? 'bg-emerald-500/15 border-emerald-500/40 hover:bg-emerald-500/20 hover:border-emerald-400/60'
+                  : 'bg-slate-950/90 border-slate-800 hover:border-slate-700';
+
+                return (
+                  <div
+                    key={evt.id}
+                    className={`p-3.5 rounded-lg border flex flex-col md:flex-row md:items-center justify-between text-xs gap-3 transition-colors ${cardStyle}`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      {/* Date & Time Badges */}
+                      <div className="flex flex-wrap sm:flex-col gap-1.5 shrink-0">
+                        <div
+                          className={`flex items-center gap-1.5 font-mono font-bold px-2.5 py-1 rounded border text-[11px] ${
+                            isToday
+                              ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40'
+                              : isHighImpact
+                              ? 'text-rose-200 bg-rose-950/50 border-rose-500/40'
+                              : 'text-cyan-400 bg-cyan-950/40 border-cyan-800/40'
+                          }`}
+                        >
+                          <Calendar className={`w-3.5 h-3.5 shrink-0 ${isToday ? 'text-emerald-300' : isHighImpact ? 'text-rose-300' : 'text-cyan-400'}`} />
+                          <span>{displayDate}</span>
+                        </div>
+                        <div
+                          className={`flex items-center gap-1.5 font-mono font-bold px-2.5 py-1 rounded border text-[11px] ${
+                            isToday
+                              ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40'
+                              : isHighImpact
+                              ? 'text-rose-200 bg-rose-950/50 border-rose-500/40'
+                              : 'text-emerald-400 bg-slate-900 border-slate-800'
+                          }`}
+                        >
+                          <Clock className={`w-3.5 h-3.5 shrink-0 ${isToday ? 'text-emerald-300' : isHighImpact ? 'text-rose-300' : 'text-emerald-400'}`} />
+                          <span>{displayTime}</span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 font-mono text-emerald-400 font-bold bg-slate-900 px-2.5 py-1 rounded border border-slate-800 text-[11px]">
-                        <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>{displayTime}</span>
+
+                      {/* Event details */}
+                      <div className="space-y-1">
+                        <div className="font-bold text-slate-100 text-sm flex items-center gap-2 flex-wrap">
+                          <CountryFlag code={evt.currency || evt.country} />
+                          <span className="text-slate-100">{evt.event}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-300 font-mono flex items-center gap-3 flex-wrap">
+                          <span>{language === 'fr' ? 'Prévision:' : 'Forecast:'} <strong className="text-slate-200">{evt.forecast}</strong></span>
+                          <span>{language === 'fr' ? 'Actuel:' : 'Actual:'} <strong className="text-emerald-400">{evt.actual}</strong></span>
+                          <span>{language === 'fr' ? 'Précédent:' : 'Previous:'} <strong className="text-slate-300">{evt.previous}</strong></span>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Event details */}
-                    <div className="space-y-1">
-                      <div className="font-bold text-slate-100 text-sm flex items-center gap-2 flex-wrap">
-                        <CountryFlag code={evt.currency || evt.country} />
-                        <span className="text-slate-200">{evt.event}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono flex items-center gap-3 flex-wrap">
-                        <span>{language === 'fr' ? 'Prévision:' : 'Forecast:'} <strong className="text-slate-300">{evt.forecast}</strong></span>
-                        <span>{language === 'fr' ? 'Actuel:' : 'Actual:'} <strong className="text-emerald-400">{evt.actual}</strong></span>
-                        <span>{language === 'fr' ? 'Précédent:' : 'Previous:'} <strong className="text-slate-400">{evt.previous}</strong></span>
-                      </div>
+                    {/* Bias & Impact */}
+                    <div className="flex items-center gap-2 self-start md:self-center shrink-0">
+                      <span
+                        className={`text-[10px] font-mono border px-2 py-0.5 rounded font-semibold ${
+                          isHighImpact
+                            ? 'text-rose-300 bg-rose-500/20 border-rose-500/40'
+                            : 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+                        }`}
+                      >
+                        {language === 'fr' ? 'Impact' : 'Impact'} {evt.impact}
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded border uppercase ${
+                          evt.bias === 'HAUSSIER'
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                            : evt.bias === 'BAISSIER'
+                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                            : 'bg-slate-800/80 text-slate-200 border-slate-700'
+                        }`}
+                      >
+                        {evt.bias === 'HAUSSIER' ? (language === 'fr' ? 'HAUSSIER' : 'BULLISH') : evt.bias === 'BAISSIER' ? (language === 'fr' ? 'BAISSIER' : 'BEARISH') : evt.bias}
+                      </span>
                     </div>
                   </div>
-
-                  {/* Bias & Impact */}
-                  <div className="flex items-center gap-2 self-start md:self-center shrink-0">
-                    <span className="text-[10px] font-mono text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded font-semibold">
-                      {language === 'fr' ? 'Impact' : 'Impact'} {evt.impact}
-                    </span>
-                    <span
-                      className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded border uppercase ${
-                        evt.bias === 'HAUSSIER'
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                          : evt.bias === 'BAISSIER'
-                          ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                          : 'bg-slate-800 text-slate-300 border-slate-700'
-                      }`}
-                    >
-                      {evt.bias === 'HAUSSIER' ? (language === 'fr' ? 'HAUSSIER' : 'BULLISH') : evt.bias === 'BAISSIER' ? (language === 'fr' ? 'BAISSIER' : 'BEARISH') : evt.bias}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         </div>
       )}

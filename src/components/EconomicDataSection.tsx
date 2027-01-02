@@ -1156,13 +1156,18 @@ export const EconomicDataSection: React.FC<EconomicDataSectionProps> = ({
                         <div className={`divide-y ${group.isToday ? 'divide-emerald-500/20' : 'divide-slate-800/70'}`}>
                           {group.events.map((evt) => {
                             const isSelected = selectedEvent?.id === evt.id;
+                            const isHighImpact = evt.impact === 'FORT';
                             const formattedTime = evt.displayTime;
                             return (
                               <div
                                 key={evt.id}
                                 onClick={() => setSelectedEvent(evt)}
                                 className={`p-3.5 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                                  group.isToday
+                                  isHighImpact
+                                    ? isSelected
+                                      ? 'bg-rose-500/25 border-l-4 border-rose-400'
+                                      : `bg-rose-500/15 hover:bg-rose-500/20${group.isToday ? ' border-l-4 border-emerald-400' : ''}`
+                                    : group.isToday
                                     ? isSelected
                                       ? 'bg-emerald-500/25 border-l-4 border-emerald-400'
                                       : 'bg-emerald-500/15 hover:bg-emerald-500/20'

@@ -1619,8 +1619,23 @@ export default function App() {
       const result = await fetchForexFactoryEvents(forceRefresh);
       if (result && Array.isArray(result.events) && result.events.length > 0) {
         setAllLiveMacroEvents(result.events);
+        const nowMs = Date.now();
+        const getEventMs = (e: MacroEvent) => {
+          if (typeof e.timestampMs === 'number' && Number.isFinite(e.timestampMs)) return e.timestampMs;
+          if (e.date && e.time && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && /^\d{2}:\d{2}/.test(e.time)) {
+            const ms = Date.parse(`${e.date}T${e.time.slice(0, 5)}:00Z`);
+            if (Number.isFinite(ms)) return ms;
+          }
+          return Infinity;
+        };
         const mapped: EconomicCalendarEvent[] = result.events
-          .filter((e) => e.impact === 'FORT' || e.impact === 'MOYEN')
+          .filter((e) => {
+            if (e.impact !== 'FORT' && e.impact !== 'MOYEN') return false;
+            const actualVal = (e.actual || '').trim();
+            if (actualVal !== '' && actualVal !== '-') return false;
+            return getEventMs(e) >= nowMs;
+          })
+          .sort((a, b) => getEventMs(a) - getEventMs(b))
           .slice(0, 10)
           .map((e) => ({
             id: e.id,
@@ -2307,13 +2322,28 @@ export default function App() {
       macroImpacts.length > 0 ? macroImpacts : ['FORT', 'MOYEN']
     );
 
-    const filtered = allLiveMacroEvents.filter((e) => {
-      if (!allowedImpacts.has(e.impact)) return false;
-      if (allowedCurrencies.size > 0) {
-        return allowedCurrencies.has((e.currency || '').toUpperCase());
+    const nowMs = Date.now();
+    const getEventMs = (e: MacroEvent) => {
+      if (typeof e.timestampMs === 'number' && Number.isFinite(e.timestampMs)) return e.timestampMs;
+      if (e.date && e.time && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && /^\d{2}:\d{2}/.test(e.time)) {
+        const ms = Date.parse(`${e.date}T${e.time.slice(0, 5)}:00Z`);
+        if (Number.isFinite(ms)) return ms;
       }
-      return e.impact === 'FORT' || e.impact === 'MOYEN';
-    });
+      return Infinity;
+    };
+
+    const filtered = allLiveMacroEvents
+      .filter((e) => {
+        if (!allowedImpacts.has(e.impact)) return false;
+        const actualVal = (e.actual || '').trim();
+        if (actualVal !== '' && actualVal !== '-') return false;
+        if (getEventMs(e) < nowMs) return false;
+        if (allowedCurrencies.size > 0) {
+          return allowedCurrencies.has((e.currency || '').toUpperCase());
+        }
+        return e.impact === 'FORT' || e.impact === 'MOYEN';
+      })
+      .sort((a, b) => getEventMs(a) - getEventMs(b));
 
     return filtered.slice(0, 10).map((e) => ({
       id: e.id,
